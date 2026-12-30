@@ -11,3 +11,6 @@ lua_modules/
 /luarocks
 .scratch/
 *.rock
+
+.env
+.idea
