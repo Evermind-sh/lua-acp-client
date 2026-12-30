@@ -1,7 +1,7 @@
 -- The program each registry agent installs, by registry id, kept by hand next to the generated snapshot
--- (`acp.registry_data`): the registry says how to download an agent, not what it is called once installed. When the
--- program is on PATH, `acp.registry.resolve` starts it with the arguments and environment the registry gives for the
--- agent's download, before downloading anything.
+-- (`acp.registry_data`): the registry says how to install an agent, not what it is called once installed. When the
+-- program is on PATH, `acp.registry.resolve` starts it with the arguments and environment the registry gives; otherwise
+-- it fails with a message saying how to install it, and an agent missing here can only be started as a custom one.
 --
 -- Add an agent when its installed program takes the same arguments as its registry entry. The specs check that every
 -- id here is in the snapshot.

@@ -1,7 +1,8 @@
 -- The shapes of the ACP registry's entries (https://github.com/agentclientprotocol/registry, FORMAT.md and
 -- agent.schema.json), shared by `acp.registry` and the snapshot in `acp.registry_data`.
 
--- An npm (`npx`) or PyPI (`uvx`) package that runs the agent.
+-- An npm (`npx`) or PyPI (`uvx`) package the agent is published as. `acp.registry` never runs it: it names it in its
+-- install hints, and its arguments are the installed program's.
 local record Package
 	-- The package, usually with its version: "@agentclientprotocol/codex-acp@2.18.0", "fast-agent-acp==0.10.66".
 	package: string
@@ -15,7 +16,7 @@ end
 local record Target
 	-- The archive's URL: .zip, .tar.gz, .tgz, .tar.bz2, .tbz2, or the program itself.
 	archive: string
-	-- The archive's SHA-256, in hex (either case). Checked before anything is extracted, when given.
+	-- The archive's SHA-256, in hex (either case), when given.
 	sha256: string
 	-- The program, relative to the extracted archive's root: "./goose".
 	cmd: string
@@ -25,7 +26,7 @@ local record Target
 	env: {string: string}
 end
 
--- The ways an agent can be started. At least one is set.
+-- The ways an agent is published. At least one is set.
 local record Distribution
 	-- Downloads, by platform: "darwin-aarch64", "linux-x86_64", "linux-x86_64-musl"...
 	binary: {string: Target}

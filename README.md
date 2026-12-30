@@ -87,32 +87,33 @@ run. `command` still works as before and skips all of this.
 ### Registry agents
 
 The rock ships a snapshot of the registry, taken when it was released: `acp.registry.list()` returns every agent in it.
-`acp.registry.refresh()` downloads the latest (with `curl`) and falls back to the last download, then to the snapshot;
-pass what it returns as the `registry` option to use it. Some of the agents:
+`acp.registry.refresh()` downloads the latest registry (with `curl`) and falls back to the last download, then to the
+snapshot; pass what it returns as the `registry` option to use it. That downloads the list of agents, never an agent.
+Some of the agents, and how the registry says to install each one (this library never installs them for you):
 
-| Agent              | Registry id          | Installed program  | Registry distributions |
-| ------------------ | -------------------- | ------------------ | ---------------------- |
-| Claude Code        | `claude-acp`         | `claude-agent-acp` | binary, npx            |
-| Codex              | `codex-acp`          | `codex-acp`        | npx                    |
-| Gemini CLI         | `gemini`             | `gemini`           | npx                    |
-| GitHub Copilot CLI | `github-copilot-cli` | `copilot`          | npx                    |
-| Cursor             | `cursor`             | `cursor-agent`     | binary                 |
-| OpenCode           | `opencode`           | `opencode`         | binary                 |
-| Pi                 | `pi-acp`             | `pi-acp`           | npx                    |
-| Kilo               | `kilo`               | `kilo`             | binary, npx            |
-| Amp                | `amp-acp`            | `amp-acp`          | binary                 |
-| Cline              | `cline`              | `cline`            | npx                    |
-| Goose              | `goose`              | `goose`            | binary                 |
-| Factory Droid      | `factory-droid`      | `droid`            | npx                    |
-| Qwen Code          | `qwen-code`          | `qwen`             | npx                    |
-| Kimi Code          | `kimi-code`          | `kimi`             | npx                    |
-| Kiro CLI           | `kiro`               | `kiro-cli`         | binary                 |
-| Mistral Vibe       | `mistral-vibe`       | `vibe-acp`         | binary                 |
-| Augment (Auggie)   | `auggie`             | `auggie`           | npx                    |
-| Junie              | `junie`              | `junie`            | binary                 |
-| Grok Build         | `grok-build`         | `grok`             | npx                    |
-| Devin              | `devin`              | `devin`            | binary                 |
-| Command Code       | not in the registry  | `cmd`              | a custom agent: below  |
+| Agent              | Registry id          | Installed program  | How to install                                                               |
+| ------------------ | -------------------- | ------------------ | ---------------------------------------------------------------------------- |
+| Claude Code        | `claude-acp`         | `claude-agent-acp` | `npm install -g @agentclientprotocol/claude-agent-acp`, or a binary download |
+| Codex              | `codex-acp`          | `codex-acp`        | `npm install -g @agentclientprotocol/codex-acp`                              |
+| Gemini CLI         | `gemini`             | `gemini`           | `npm install -g @google/gemini-cli`                                          |
+| GitHub Copilot CLI | `github-copilot-cli` | `copilot`          | `npm install -g @github/copilot`                                             |
+| Cursor             | `cursor`             | `cursor-agent`     | a binary download                                                            |
+| OpenCode           | `opencode`           | `opencode`         | a binary download                                                            |
+| Pi                 | `pi-acp`             | `pi-acp`           | `npm install -g pi-acp`                                                      |
+| Kilo               | `kilo`               | `kilo`             | `npm install -g @kilocode/cli`, or a binary download                         |
+| Amp                | `amp-acp`            | `amp-acp`          | a binary download                                                            |
+| Cline              | `cline`              | `cline`            | `npm install -g cline`                                                       |
+| Goose              | `goose`              | `goose`            | a binary download                                                            |
+| Factory Droid      | `factory-droid`      | `droid`            | `npm install -g droid`                                                       |
+| Qwen Code          | `qwen-code`          | `qwen`             | `npm install -g @qwen-code/qwen-code`                                        |
+| Kimi Code          | `kimi-code`          | `kimi`             | `npm install -g @moonshot-ai/kimi-code`                                      |
+| Kiro CLI           | `kiro`               | `kiro-cli`         | a binary download                                                            |
+| Mistral Vibe       | `mistral-vibe`       | `vibe-acp`         | a binary download                                                            |
+| Augment (Auggie)   | `auggie`             | `auggie`           | `npm install -g @augmentcode/auggie`                                         |
+| Junie              | `junie`              | `junie`            | a binary download                                                            |
+| Grok Build         | `grok-build`         | `grok`             | `npm install -g @xai-official/grok`                                          |
+| Devin              | `devin`              | `devin`            | a binary download                                                            |
+| Command Code       | not in the registry  | `cmd`              | its own installer; then a custom agent: below                                |
 
 Every id in the table is in the snapshot; the specs check it. Command Code is not in the registry: give it as a
 [custom agent](#custom-agents), `{ command = "cmd acp" }`. Claude Code, Codex and Pi speak ACP through an adapter (for
@@ -125,49 +126,47 @@ A registry agent starts from the first of these that works:
 1. A [custom agent](#custom-agents) with its id, which replaces the registry's entry.
 2. Its **installed program**, when it is on `PATH`: `claude-agent-acp`, `gemini`... (the table above), with the
    arguments and environment the registry gives. `acp.registry.installed` lists them, by id.
-3. Its **binary** for this platform (`darwin-aarch64`, `linux-x86_64`, `linux-x86_64-musl`...), downloaded once into
-   `$XDG_CACHE_HOME/lua-acp-client/agents/<id>/<version>/<platform>` (`~/.cache/...` without `XDG_CACHE_HOME`),
-   checked against the registry's SHA-256 before anything is extracted, then extracted and made executable. On a musl
-   Linux (Alpine) only a `-musl` build is used; without one the agent has no binary here.
-4. Its **npm package**, through `npx -y <package>`. Needs Node.js.
-5. Its **PyPI package**, through `uvx <package>`. Needs [uv](https://docs.astral.sh/uv/).
 
-When none works, the error says what each one lacked, for example `cannot start codex-acp (Codex): codex-acp is not on
-PATH; npx not found: install Node.js; or install codex-acp and put it on PATH`. To pin a version or run without the
-network, install the agent yourself (`npm install --global @agentclientprotocol/claude-agent-acp`, or a dev dependency
-started as a [command](#commands)).
+**It never installs or downloads an agent.** When neither works, `acp.spawn` (and `resolve`) fails with a message
+that tells the user how to install it, built from the agent's registry entry: each way the registry offers on this
+platform (`npm install -g <package>`, which needs Node.js; `uv tool install <package>`; or the binary download for this
+platform, with its SHA-256, and the program to put on `PATH`), the agent's repository or website, and the custom agent
+alternative. For example:
 
-What each way needs:
+```text
+cannot start Codex (codex-acp): codex-acp is not on PATH; lua-acp-client never installs agents; install it yourself:
+  - npm install -g @agentclientprotocol/codex-acp@2.18.0 (needs Node.js)
+  See https://github.com/agentclientprotocol/codex-acp.
+Or give a custom agent with a command that starts it: agents = { ["codex-acp"] = { command = "..." } } or the same entry in a config file.
+```
 
-| Distribution | Needs                                                                          |
-| ------------ | ------------------------------------------------------------------------------ |
-| installed    | The program on `PATH`                                                          |
-| binary       | `curl`; `tar` (and `bzip2` for `.tar.bz2`) or `unzip`; `sha256sum` or `shasum` |
-| npx          | Node.js, and the network the first time                                        |
-| uvx          | uv, and the network the first time                                             |
+On a musl Linux (Alpine) only a `-musl` build counts as this platform's binary, and a platform with no build gets
+none. When the library doesn't know the program an agent installs (it isn't in `acp.registry.installed`), the message
+says so and points to a custom agent. `acp.registry.install_hints(id)` returns the same ways as data, for a host that
+wants to show them its own way.
 
-**Node.js is not needed by this library**, only by agents that start through `npx`. The resolve options change the
-order and the cache:
+Running an agent through `npx` or `uvx` downloads it, so the library doesn't do that either; if that is what you want,
+say so with a custom agent: `{ ["claude-acp"] = { command = "npx -y @agentclientprotocol/claude-agent-acp" } }`.
 
-| Option      | What it does                                                                                                |
-| ----------- | ----------------------------------------------------------------------------------------------------------- |
-| `kind`      | Only this way: `"installed"`, `"binary"`, `"npx"` or `"uvx"`                                                |
-| `preview`   | Use the agent's preview channel when it is newer than the stable one                                        |
-| `offline`   | Never download: a binary must be cached already, and npx and uvx are skipped                                |
-| `cache_dir` | Where binaries and registry downloads go                                                                    |
-| `platform`  | The platform to pick a binary for. Default: this machine's (`acp.registry.platform()`)                      |
-| `registry`  | The registry to look ids up in (`acp.registry.refresh()`, `acp.registry.load(path)`). Default: the snapshot |
-| `agents`    | [Custom agents](#custom-agents) by id                                                                       |
-| `config`    | A [config file](#the-config-file) of custom agents                                                          |
+**Node.js is never needed by this library**, only to install agents that are published as npm packages. The resolve
+options:
+
+| Option      | What it does                                                                                                   |
+| ----------- | -------------------------------------------------------------------------------------------------------------- |
+| `registry`  | The registry to look ids up in (`acp.registry.refresh()`, `acp.registry.load(path)`). Default: the snapshot    |
+| `agents`    | [Custom agents](#custom-agents) by id                                                                          |
+| `config`    | A [config file](#the-config-file) of custom agents                                                             |
+| `preview`   | Use the agent's preview channel when it is newer than the stable one: its arguments and the version to install |
+| `platform`  | The platform for the registry's arguments and the binary to install. Default: this machine's                   |
+| `cache_dir` | Where `acp.registry.load` and `refresh` keep downloaded registries                                             |
 
 Give them to `acp.spawn` as `registry`:
 
 ```lua
-acp.spawn({ agent = "claude-acp", registry = { kind = "npx", preview = true } })
-acp.spawn({ agent = "goose", registry = { registry = acp.registry.refresh(), offline = true } })
+acp.spawn({ agent = "claude-acp", registry = { preview = true } })
+acp.spawn({ agent = "goose", registry = { registry = acp.registry.refresh() } })
 ```
 
-A binary download happens inside `acp.spawn` (or `resolve`) and blocks until it is done; the next start uses the cache.
 Each agent signs in with its own tools (for example `claude` or `codex login`) before you start it; this client
 doesn't handle authentication. Agents differ in what they offer: check `initialize`'s `agentCapabilities` (for example
 `mcpCapabilities.acp`, below) rather than assuming. The Claude Code and Codex adapters were run against this library;
@@ -190,12 +189,12 @@ local agents = {
 acp.spawn({ agent = "command-code", registry = { agents = agents } })
 ```
 
-| Field          | What it is                                                                                                 |
-| -------------- | ---------------------------------------------------------------------------------------------------------- |
-| `command`      | A list, or a string split on spaces (quotes group words; nothing goes through a shell)                     |
-| `args`, `env`  | More arguments after the command's, and variables to set for the agent                                     |
-| `name`, `cwd`  | A name for messages, and the directory to start in                                                         |
-| `distribution` | Instead of `command`: a registry-style distribution (with `version`), started as a registry agent would be |
+| Field          | What it is                                                                                          |
+| -------------- | --------------------------------------------------------------------------------------------------- |
+| `command`      | A list, or a string split on spaces (quotes group words; nothing goes through a shell)              |
+| `args`, `env`  | More arguments after the command's, and variables to set for the agent                              |
+| `name`, `cwd`  | A name for messages, and the directory to start in                                                  |
+| `distribution` | Instead of `command`: a registry-style distribution (with `version`), treated as a registry agent's |
 
 The variables in `env` give way to the ones you pass to `acp.spawn`.
 
@@ -237,10 +236,9 @@ A relative path is resolved from the process's current directory, or from `cwd` 
 - **LuaJIT 2.1.** Plain Lua 5.1 to 5.4 can't load it: `require("acp")` fails with a message saying so. LÖVE's LuaJIT
   works too, inside a game.
 - **macOS or Linux.** Windows is not supported.
-- **An agent** to talk to: any that speaks ACP ([Agents](#agents)). The library starts a registry agent from its
-  installed program, its binary download (with `curl`, `tar` or `unzip`, and `sha256sum` or `shasum`), `npx` (needs
-  **Node.js**) or `uvx` (needs uv), whichever works first. Each agent signs in with its own tools; this client doesn't
-  do authentication.
+- **An agent** to talk to, installed by you: any that speaks ACP ([Agents](#agents)). The library starts a registry
+  agent from its installed program on `PATH` and never installs one; when it isn't there, the error says how to
+  install it. Each agent signs in with its own tools; this client doesn't do authentication.
 
 ## Install
 
@@ -363,20 +361,20 @@ return nil (or false) and a message, and for an error from the agent also the JS
 
 `acp.spawn(options)` (or `acp.client.spawn`) takes:
 
-| Option            | What it does                                                                                                       |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `agent`           | The agent: a registry id, a custom agent's id or entry, or a command line ([Agents](#agents))                      |
-| `registry`        | How `agent` is resolved: `agents`, `config`, `kind`, `preview`, `offline`... ([options](#how-an-agent-is-started)) |
-| `command`         | Instead of `agent`: the agent's command and arguments, `{ "claude-agent-acp" }`. Looked up on PATH                 |
-| `cwd`, `env`      | The agent process's working directory, and variables to set (a string) or remove (`false`)                         |
-| `stderr`          | `"inherit"` (default), `"pipe"` (to `on_stderr`, and its end is quoted when the agent exits) or `"null"`           |
-| `client_info`     | `{ name, version }` sent in `initialize`. Default: `lua-acp-client` and its version                                |
-| `on_update`       | `function(update, session_id)`, for every `session/update`: message chunks, tool calls, plans...                   |
-| `on_permission`   | `function(request)`: see [`PermissionRequest`](#permissionrequest). Absent: every request is rejected              |
-| `mcp`             | MCP servers your program provides over ACP, by name: `acp.mcp` servers or functions (below)                        |
-| `on_stderr`       | `function(text)`, with `stderr = "pipe"`                                                                           |
-| `on_error`        | `function(message)`, for protocol problems: lines that aren't JSON-RPC, handlers that raised, failed writes        |
-| `on_notification` | `function(method, params)`, for notifications the client doesn't handle                                            |
+| Option            | What it does                                                                                                |
+| ----------------- | ----------------------------------------------------------------------------------------------------------- |
+| `agent`           | The agent: a registry id, a custom agent's id or entry, or a command line ([Agents](#agents))               |
+| `registry`        | How `agent` is resolved: `registry`, `agents`, `config`, `preview`... ([options](#how-an-agent-is-started)) |
+| `command`         | Instead of `agent`: the agent's command and arguments, `{ "claude-agent-acp" }`. Looked up on PATH          |
+| `cwd`, `env`      | The agent process's working directory, and variables to set (a string) or remove (`false`)                  |
+| `stderr`          | `"inherit"` (default), `"pipe"` (to `on_stderr`, and its end is quoted when the agent exits) or `"null"`    |
+| `client_info`     | `{ name, version }` sent in `initialize`. Default: `lua-acp-client` and its version                         |
+| `on_update`       | `function(update, session_id)`, for every `session/update`: message chunks, tool calls, plans...            |
+| `on_permission`   | `function(request)`: see [`PermissionRequest`](#permissionrequest). Absent: every request is rejected       |
+| `mcp`             | MCP servers your program provides over ACP, by name: `acp.mcp` servers or functions (below)                 |
+| `on_stderr`       | `function(text)`, with `stderr = "pipe"`                                                                    |
+| `on_error`        | `function(message)`, for protocol problems: lines that aren't JSON-RPC, handlers that raised, failed writes |
+| `on_notification` | `function(method, params)`, for notifications the client doesn't handle                                     |
 
 A function in `mcp` is called as `handler(method, params, context)` and returns the MCP result, nil and an error
 (`{ code, message }`), or `acp.later`.
@@ -408,7 +406,7 @@ with `write`, `poll`, `status`, `stop` and `stdout_closed` like an [`acp.process
 | `client:request(method, params, callback)`, `client:notify(method, params)` | The same without waiting, and notifications                                                                                                                                                               |
 | `client:close([grace_ms])`                                                  | Stops the agent and everything it started, fails requests still waiting and returns how it ended                                                                                                          |
 
-The blocking calls wait 60 seconds by default (`npx` may download the agent first), except `prompt`, which waits as
+The blocking calls wait 60 seconds by default, except `prompt`, which waits as
 long as the turn takes. When a prompt times out, the client cancels the turn.
 
 <a id="turns"></a>A turn has `stop_reason` (`end_turn`, `max_tokens`, `max_turn_requests`, `refusal` or `cancelled`),
@@ -442,7 +440,8 @@ The [ACP registry](https://github.com/agentclientprotocol/registry) and the [cus
 
 | Function                                          | What it does                                                                                                                     |
 | ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `registry.resolve(agent, [options])`              | How to start `agent` ([Agents](#agents)): a launch, or nil and a message naming what is missing                                  |
+| `registry.resolve(agent, [options])`              | How to start `agent` ([Agents](#agents)): a launch, or nil and a message (for a registry agent, how to install it)               |
+| `registry.install_hints(id, [options])`           | The ways to install a registry agent on `options.platform`: a list of install hints (below), or nil and a message                |
 | `registry.list([reg])`, `registry.get(id, [reg])` | Every agent in a registry (default: the snapshot), in id order; one agent by id, or nil                                          |
 | `registry.refresh([url], [options])`              | The latest registry from `url` (default `registry.URL`), else the last download, else the snapshot; and why, when not the latest |
 | `registry.load(path_or_url, [options])`           | A registry.json from a file or URL, or nil and a message                                                                         |
@@ -452,7 +451,10 @@ The [ACP registry](https://github.com/agentclientprotocol/registry) and the [cus
 | `registry.split(text)`                            | A command line split into words; quotes group words                                                                              |
 
 A launch has `command` (the program and its arguments), `env`, `cwd` (when the entry names one), `kind` (`installed`,
-`binary`, `npx`, `uvx`, `custom` or `command`), and for a registry agent `id`, `name` and `version`.
+`custom` or `command`), and for a registry or custom agent `id` and `name`. An install hint has `kind` (`npm`, `uv` or
+`binary`); `command` (`npm install -g <package>`, `uv tool install <package>`) and `needs` (`Node.js`, `uv`) for npm
+and uv; `url`, `sha256` (when the registry gives one) and `cmd` (the program inside the archive) for a binary; and
+`program`, the name `resolve` looks for on `PATH`, when known.
 `registry.snapshot` is the registry the rock ships, `registry.installed` each agent's installed program by id (add to
 it for an agent it lacks), and `registry.URL` the published registry's address. Agents have the registry's fields:
 `id`, `name`, `version`, `description`, `repository`, `website`, `authors`, `license`, `icon`, `distribution` and
@@ -537,8 +539,6 @@ protocol and may change.
 - **Process groups.** Each agent runs in a process group of its own, and `close` signals the whole group, so what the
   agent started (`npx` starts node, which starts the agent) stops with it. A program the agent moves into another
   group or session is not stopped.
-- **Downloads block.** Resolving an agent that must be downloaded (a binary, or a registry from a URL) waits for `curl`
-  inside `acp.spawn`. Resolve once at startup, or install the agent, if your program can't wait.
 - **The loop is yours.** Nothing happens between calls: call `poll` (or a blocking call) often, or the agent's output
   waits in the pipe.
 

@@ -16,7 +16,7 @@ local type Incoming = rpc.Incoming
 -- The ACP version this client speaks.
 local PROTOCOL_VERSION = 1
 
--- How long `initialize` and the session calls wait by default, in milliseconds. `npx` may download the agent first.
+-- How long `initialize` and the session calls wait by default, in milliseconds. A slow agent may take a while to start.
 local DEFAULT_TIMEOUT = 60000
 
 -- How much of the agent's stderr is kept for the message when it exits.
@@ -139,7 +139,7 @@ local record ClientOptions
 	-- Instead of `command`: the agent by ACP registry id ("claude-acp"), custom agent id, custom entry or command line,
 	-- which `acp.registry.resolve` turns into a command.
 	agent: string | registry.Custom
-	-- How `agent` is resolved: custom agents, a config file, the preview channel, the cache, offline...
+	-- How `agent` is resolved: custom agents, a config file, the registry, the preview channel, the platform.
 	registry: registry.ResolveOptions
 	-- The agent process's working directory and environment (see `acp.process`).
 	cwd: string

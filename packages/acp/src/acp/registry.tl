@@ -2,17 +2,14 @@
 -- by a custom entry a host or its config file gives, or from a plain command. The rock ships a snapshot of the
 -- registry (`acp.registry_data`); `registry.refresh` loads the latest one.
 --
--- A registry agent starts from the first of these that works (FORMAT.md's distributions, after an installed copy):
+-- A registry agent starts from the first of these that works:
 --
 --   1. a custom entry for its id (`agents`, or the config file), which replaces it;
---   2. its program, when installed on PATH (`acp.registry_installed`), with the registry's arguments;
---   3. its binary download for this platform, fetched once into a cache with curl, checked against its SHA-256 and
---      extracted with tar or unzip;
---   4. its npm package, through `npx`;
---   5. its PyPI package, through `uvx`.
+--   2. its program, when installed on PATH (`acp.registry_installed`), with the registry's arguments.
 --
--- Downloads and checks shell out to the system's curl, tar, unzip and sha256sum (or shasum): the rock stays free of
--- dependencies and C.
+-- Otherwise `resolve` fails with a message saying how to install the agent (`registry.install_hints`). It never
+-- downloads or installs an agent itself, not even through npx or uvx: what runs on the user's machine is theirs to
+-- choose. Only the registry's own metadata is downloaded, by `registry.load` and `registry.refresh`.
 local ffi = require("ffi")
 local json = require("acp.json")
 local process = require("acp.process")
@@ -24,14 +21,6 @@ local type Agent = types.Agent
 local type Distribution = types.Distribution
 local type Registry = types.Registry
 local type Target = types.Target
-
--- A distribution kind, in the order `resolve` tries them.
-local enum Kind
-	"installed"
-	"binary"
-	"npx"
-	"uvx"
-end
 
 -- An agent the host describes itself, like an editor's custom agent setting. Either a command (a list, or a string
 -- split on spaces, quotes grouping words) or a registry-style `distribution`; a list of words is a command too.
@@ -61,16 +50,15 @@ local record ResolveOptions
 	agents: {string: Custom}
 	-- A JSON config file of custom agents (`registry.load_config`); `agents` wins over it.
 	config: string
-	-- Only this kind: "installed", "binary", "npx" or "uvx".
-	kind: Kind
-	-- Use an agent's preview channel when it is newer than the stable one.
+	-- Use an agent's preview channel when it is newer than the stable one: its arguments, and the version the install
+	-- hints name.
 	preview: boolean
-	-- Where downloads go. Default: $XDG_CACHE_HOME/lua-acp-client, else ~/.cache/lua-acp-client.
-	cache_dir: string
-	-- Never download: a binary must be in the cache already, and npx and uvx (which download) are not used.
-	offline: boolean
-	-- The platform's registry name. Default: this machine's (`registry.platform()`).
+	-- The platform's registry name, for the arguments and the binary the install hints name. Default: this machine's
+	-- (`registry.platform()`).
 	platform: string
+	-- Where `registry.load` keeps downloaded registries. Default: $XDG_CACHE_HOME/lua-acp-client, else
+	-- ~/.cache/lua-acp-client.
+	cache_dir: string
 end
 
 -- How to start an agent: what `resolve` returns, and what `acp.spawn` runs.
@@ -78,11 +66,8 @@ local record Launch
 	-- The registry or custom id; nil for a plain command.
 	id: string
 	name: string
-	-- "installed", "binary", "npx" or "uvx" for a registry agent; "custom" for a custom command; "command" for a plain
-	-- one.
+	-- "installed" for a registry agent's installed program; "custom" for a custom command; "command" for a plain one.
 	kind: string
-	-- The registry version it starts, when known.
-	version: string
 	-- The program and its arguments.
 	command: {string}
 	-- Variables to set for the agent.
@@ -91,11 +76,27 @@ local record Launch
 	cwd: string
 end
 
+-- One way to install an agent, from its registry entry: what `registry.install_hints` returns.
+local record InstallHint
+	-- "npm" (its npm package), "uv" (its PyPI package) or "binary" (its download for the platform).
+	kind: string
+	-- For npm and uv, the command that installs it: "npm install -g <package>", "uv tool install <package>".
+	command: string
+	-- For a binary, the archive's URL, its SHA-256 when the registry gives one, and the program inside it ("./goose").
+	url: string
+	sha256: string
+	cmd: string
+	-- What installing it needs: "Node.js" for npm, "uv" for uv; nil for a binary.
+	needs: string
+	-- The program `resolve` looks for on PATH once it is installed (`registry.installed`), or nil when unknown.
+	program: string
+end
+
 local record registry
 	type Agent = Agent
 	type Custom = Custom
 	type Distribution = Distribution
-	type Kind = Kind
+	type InstallHint = InstallHint
 	type Launch = Launch
 	type Registry = Registry
 	type ResolveOptions = ResolveOptions
@@ -113,17 +114,11 @@ registry.URL = "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.
 registry.snapshot = snapshot
 registry.installed = installed
 
-local F_OK, X_OK = 0, 1
-local ORDER: {Kind} = { "installed", "binary", "npx", "uvx" }
 local SYSTEMS: {string: string} = { OSX = "darwin", Linux = "linux", Windows = "windows" }
 local ARCHES: {string: string} = { arm64 = "aarch64", x64 = "x86_64" }
 
 -- glibc has this and musl doesn't: how `is_musl` tells them apart without running anything.
 ffi.cdef("const char *gnu_get_libc_version(void);")
-
-local function exists(path: string, mode: integer): boolean
-	return process.sys.access(path, mode) as integer == 0
-end
 
 local function trim(text: string): string
 	return (text:gsub("^%s+", ""):gsub("%s+$", ""))
@@ -277,21 +272,12 @@ local function cached_registry(url: string, options: ResolveOptions): string
 	return ("%s/registry/%s"):format(cache_dir(options), (url:gsub("^%a[%w+.-]*://", ""):gsub("[^%w%.%-]", "_")))
 end
 
--- One step of an install: a command to run, or a check that returns false and why.
-local type Step = {string} | function(): boolean, string
-
-local function run_steps(steps: {Step}): boolean, string
+-- Runs each command in turn, stopping at the first that fails: true, or false and why.
+local function run_steps(steps: {{string}}): boolean, string
 	for _, step in ipairs(steps) do
-		local ok, err: boolean, string
-		if step is {string} then
-			local ran, start_err = process.run({ command = step })
-			ok = ran and ran.code == 0
-			err = start_err or ("%s failed: %s"):format(step[1], trim(ran.stderr))
-		else
-			ok, err = step()
-		end
-		if not ok then
-			return false, err
+		local ran, start_err = process.run({ command = step })
+		if not ran or ran.code ~= 0 then
+			return false, start_err or ("%s failed: %s"):format(step[1], trim(ran.stderr))
 		end
 	end
 	return true
@@ -307,141 +293,6 @@ local function read_file(path: string): string, string
 	return text
 end
 
--- The command that prints a file's SHA-256, or nil when the system has neither tool.
-local function sha256_command(path: string): {string}
-	if process.which("sha256sum") then
-		return { "sha256sum", path }
-	elseif process.which("shasum") then
-		return { "shasum", "-a", "256", path }
-	end
-	return nil
-end
-
--- "zip", "tar" or "raw" (the program itself) for an archive URL, or nil and why for an installer.
-local function archive_kind(url: string): string, string
-	local path = url:gsub("[?#].*$", ""):lower()
-	if path:match("%.zip$") then
-		return "zip"
-	end
-	for _, suffix in ipairs({ "%.tar%.gz$", "%.tgz$", "%.tar%.bz2$", "%.tbz2$", "%.tar%.xz$", "%.tar$" }) do
-		if path:match(suffix) then
-			return "tar"
-		end
-	end
-	for _, suffix in ipairs({ "%.dmg$", "%.pkg$", "%.deb$", "%.rpm$", "%.msi$", "%.appimage$" }) do
-		if path:match(suffix) then
-			return nil, "installer archives are not supported: " .. url
-		end
-	end
-	return "raw"
-end
-
--- `cmd` without its "./", or nil when it would leave the archive (absolute, or with "..").
-local function relative_cmd(cmd: string): string
-	local path = cmd:gsub("^%./", "")
-	if path == "" or path:sub(1, 1) == "/" or path:find("\\", 1, true) then
-		return nil
-	end
-	for part in path:gmatch("[^/]+") do
-		if part == ".." then
-			return nil
-		end
-	end
-	return path
-end
-
--- The program a binary target installs, downloading it first unless it's cached; or nil and why not.
-local function install(
-	id: string,
-	version: string,
-	platform: string,
-	target: Target,
-	options: ResolveOptions
-): string, string
-	local cmd = relative_cmd(target.cmd)
-	if not cmd then
-		return nil, ("its binary's cmd %q leaves the archive"):format(target.cmd)
-	end
-	-- a custom agent's id and version are the host's own strings: keep them to one plain path component each
-	local function component(text: string): string
-		return (text:gsub("[^%w%.%-_]", "_"):gsub("^%.+", "_"))
-	end
-	local root = ("%s/agents/%s/%s/%s"):format(
-		cache_dir(options),
-		component(id),
-		component(version),
-		component(platform)
-	)
-	local program = root .. "/" .. cmd
-	if exists(program, X_OK) then
-		return program
-	end
-	if options.offline then
-		return nil, "its binary isn't downloaded and downloads are off (offline)"
-	end
-	local kind, kind_err = archive_kind(target.archive)
-	if not kind then
-		return nil, kind_err
-	end
-	local tools: {string} = { "curl" }
-	tools[2] = kind ~= "raw" and (kind == "zip" and "unzip" or "tar") or nil
-	for _, tool in ipairs(tools) do
-		if not process.which(tool) then
-			return nil, ("%s not found: install it to download the agent's binary"):format(tool)
-		end
-	end
-	-- unique names, so two programs installing the same agent at once don't share a half-written folder
-	local unique = ("%d"):format(math.floor(process.now() * 1000))
-	local partial, download = root .. ".partial-" .. unique, root .. ".download-" .. unique
-	local extracted = partial .. "/" .. cmd
-	local steps: {Step} = {
-		{ "rm", "-rf", partial, download },
-		{ "mkdir", "-p", partial },
-		{ "curl", "-fsSL", "--proto-redir", "=https", "-o", download, target.archive },
-	}
-	if target.sha256 then
-		steps[#steps + 1] = function(): boolean, string
-			local command = sha256_command(download)
-			if not command then
-				return false, "sha256sum and shasum not found: install one to check the download"
-			end
-			local ran, err = process.run({ command = command })
-			local actual = ran and ran.code == 0 and ran.stdout:match("^(%x+)") or nil
-			if not actual then
-				return false, ("cannot hash %s: %s"):format(download, err or trim(ran.stderr))
-			end
-			if actual:lower() ~= target.sha256:lower() then
-				return false, ("SHA-256 mismatch for %s: expected %s, got %s"):format(
-					target.archive,
-					target.sha256:lower(),
-					actual:lower()
-				)
-			end
-			return true
-		end
-	end
-	if kind == "zip" then
-		steps[#steps + 1] = { "unzip", "-q", "-o", download, "-d", partial }
-	elseif kind == "tar" then
-		steps[#steps + 1] = { "tar", "-xf", download, "-C", partial }
-	else
-		steps[#steps + 1] = { "mkdir", "-p", extracted:match("^(.*)/") }
-		steps[#steps + 1] = { "mv", download, extracted }
-	end
-	steps[#steps + 1] = function(): boolean, string
-		return exists(extracted, F_OK), ("the archive %s has no %s"):format(target.archive, target.cmd)
-	end
-	steps[#steps + 1] = { "chmod", "+x", extracted }
-	steps[#steps + 1] = { "rm", "-rf", root, download }
-	steps[#steps + 1] = { "mv", partial, root }
-	local ok, err = run_steps(steps)
-	if not ok then
-		process.run({ command = { "rm", "-rf", partial, download } })
-		return nil, err
-	end
-	return program
-end
-
 -- The arguments and environment the registry gives a distribution's program: the binary's for this platform, else
 -- npx's, else uvx's.
 local function registry_args(dist: Distribution, platform: string): {string}, {string: string}
@@ -449,68 +300,100 @@ local function registry_args(dist: Distribution, platform: string): {string}, {s
 	return launch and launch.args or {}, launch and launch.env or {}
 end
 
--- One kind's launch for `agent`, or nil and a reason (nil and nil when the agent doesn't offer that kind).
-local function try_kind(kind: Kind, agent: Agent, options: ResolveOptions): Launch, string
-	local version, dist = registry.channel(agent, options.preview)
+-- The ways to install `agent` that its registry entry offers on `options.platform`.
+local function hints_for(agent: Agent, options: ResolveOptions): {InstallHint}
+	local _, dist = registry.channel(agent, options.preview)
 	local platform = options.platform or registry.platform()
-	local launch: Launch = { id = agent.id, name = agent.name, kind = kind, version = version }
-	if kind == "installed" then
-		local program = registry.installed[agent.id]
-		if not program then
-			return nil, nil
-		elseif not process.which(program) then
-			return nil, program .. " is not on PATH"
-		end
-		local args, env = registry_args(dist, platform)
-		launch.command, launch.env, launch.version = append({ program }, args), copy_env(env), nil
-		return launch
-	elseif kind == "binary" then
-		if not dist.binary then
-			return nil, nil
-		end
-		local target = dist.binary[platform]
-		if not target then
-			return nil, "no binary for " .. platform
-		end
-		local program, err = install(agent.id, version, platform, target, options)
-		if not program then
-			return nil, err
-		end
-		launch.command, launch.env = append({ program }, target.args), copy_env(target.env)
-		return launch
+	local program = registry.installed[agent.id]
+	local hints: {InstallHint} = {}
+	if dist.npx then
+		hints[#hints + 1] = {
+			kind = "npm",
+			command = "npm install -g " .. dist.npx.package,
+			needs = "Node.js",
+			program = program,
+		}
 	end
-	local pkg = dist.npx
-	if kind == "uvx" then
-		pkg = dist.uvx
+	if dist.uvx then
+		hints[#hints + 1] = {
+			kind = "uv",
+			command = "uv tool install " .. dist.uvx.package,
+			needs = "uv",
+			program = program,
+		}
 	end
-	if not pkg then
-		return nil, nil
-	elseif options.offline then
-		return nil, kind .. " downloads its package and downloads are off (offline)"
-	elseif not process.which(kind) then
-		return nil, kind == "npx" and "npx not found: install Node.js"
-			or "uvx not found: install uv (https://docs.astral.sh/uv/)"
+	-- the platform name says musl or not, so a glibc build is never offered on musl
+	local target = dist.binary and dist.binary[platform]
+	if target then
+		hints[#hints + 1] = {
+			kind = "binary",
+			url = target.archive,
+			sha256 = target.sha256,
+			cmd = target.cmd,
+			program = program,
+		}
 	end
-	local command = kind == "npx" and { "npx", "-y", pkg.package } or { "uvx", pkg.package }
-	launch.command, launch.env = append(command, pkg.args), copy_env(pkg.env)
-	return launch
+	return hints
+end
+
+-- Why `agent` can't start and how to install it, built from `hints_for`.
+local function install_message(agent: Agent, options: ResolveOptions): string
+	local program = registry.installed[agent.id]
+	local lines: {string} = {}
+	if program then
+		lines[1] = ("cannot start %s (%s): %s; lua-acp-client never installs agents; install it yourself:"):format(
+			agent.name or agent.id,
+			agent.id,
+			program .. " is not on PATH"
+		)
+	else
+		lines[1] = ("cannot start %s (%s): lua-acp-client doesn't know which program it installs, so it can't find it on "
+			.. "PATH, and it never installs agents. Install it yourself:"):format(agent.name or agent.id, agent.id)
+	end
+	local hints = hints_for(agent, options)
+	for _, hint in ipairs(hints) do
+		if hint.kind == "npm" then
+			lines[#lines + 1] = ("  - %s (needs Node.js)"):format(hint.command)
+		elseif hint.kind == "uv" then
+			lines[#lines + 1] = ("  - %s (needs uv: https://docs.astral.sh/uv/)"):format(hint.command)
+		else
+			lines[#lines + 1] = ("  - download %s%s and put its %s on PATH%s"):format(
+				hint.url,
+				hint.sha256 and (" (sha256 %s)"):format(hint.sha256:lower()) or "",
+				hint.cmd,
+				program and (" as " .. program) or ""
+			)
+		end
+	end
+	if #hints == 0 then
+		lines[#lines + 1] = ("  - the registry offers no way to install it on %s"):format(
+			options.platform or registry.platform()
+		)
+	end
+	local link = agent.repository or agent.website
+	if link then
+		lines[#lines + 1] = "  See " .. link .. "."
+	end
+	lines[#lines
+		+ 1] = ("%s give a custom agent with a command that starts it: agents = { [%q] = { command = \"...\" } } "
+		.. "or the same entry in a config file."):format(program and "Or" or "Then", agent.id)
+	return table.concat(lines, "\n")
 end
 
 local function resolve_agent(agent: Agent, options: ResolveOptions): Launch, string
-	local problems: {string} = {}
-	for _, kind in ipairs(options.kind and { options.kind } or ORDER) do
-		local launch, problem = try_kind(kind, agent, options)
-		if launch then
-			return launch
-		end
-		-- a kind the agent doesn't offer is only worth saying when it was the one asked for
-		problems[#problems + 1] = problem or (options.kind and ("it has no %s distribution"):format(kind))
-	end
 	local program = registry.installed[agent.id]
-	if program and options.kind ~= "installed" then
-		problems[#problems + 1] = ("or install %s and put it on PATH"):format(program)
+	if program and process.which(program) then
+		local _, dist = registry.channel(agent, options.preview)
+		local args, env = registry_args(dist, options.platform or registry.platform())
+		return {
+			id = agent.id,
+			name = agent.name,
+			kind = "installed",
+			command = append({ program }, args),
+			env = copy_env(env),
+		}
 	end
-	return nil, ("cannot start %s (%s): %s"):format(agent.id, agent.name or agent.id, table.concat(problems, "; "))
+	return nil, install_message(agent, options)
 end
 
 -- A custom entry's launch.
@@ -658,9 +541,27 @@ function registry.refresh(source?: string, options?: ResolveOptions): Registry, 
 	return snapshot, err .. "; using the snapshot the rock ships"
 end
 
+-- The ways to install `agent` (a registry id, or an agent entry) that the registry offers on `options.platform`
+-- (default: this machine's; on musl only `-musl` builds): a list of `InstallHint`s, empty when it offers none. Nil
+-- and a message when `agent` is no registry id. A host can print these; `resolve`'s error is made from them.
+function registry.install_hints(agent: string | Agent, options?: ResolveOptions): {InstallHint}, string
+	options = options or {}
+	local entry: Agent
+	if agent is string then
+		entry = registry.get(agent, options.registry)
+		if not entry then
+			return nil, ("%s is not an ACP registry id"):format(agent)
+		end
+	else
+		entry = agent
+	end
+	return hints_for(entry, options)
+end
+
 -- How to start `agent`: a registry id, the id of a custom agent (`options.agents` or `options.config`), a custom
 -- entry, a list of words, or a command line ("pnpm exec claude-agent-acp", "./bin/my-agent"). A string that is no
--- id is a command. Returns the launch, or nil and a message saying what is missing.
+-- id is a command. Returns the launch, or nil and a message; for a registry agent that isn't installed, the message
+-- says how to install it.
 function registry.resolve(agent: string | Custom, options?: ResolveOptions): Launch, string
 	options = options or {}
 	local agents: {string: Custom} = {}

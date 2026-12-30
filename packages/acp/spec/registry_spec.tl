@@ -2,7 +2,6 @@ local assert = require("luassert")
 local ffi = require("ffi")
 local acp = require("acp")
 local json = require("acp.json")
-local process = require("acp.process")
 local registry = require("acp.registry")
 
 local type Agent = registry.Agent
@@ -13,8 +12,9 @@ ffi.cdef("int setenv(const char *name, const char *value, int overwrite);")
 
 local AGENT = "packages/acp/spec/fixtures/fake_agent.lua"
 local LUA_PATH = "dist/packages/acp/src/?.lua;dist/packages/acp/src/?/init.lua;;"
--- What the installs run; each spec's PATH holds links to these and nothing else, so a missing tool can be faked.
-local TOOLS = { "sh", "rm", "mkdir", "mv", "chmod", "curl", "tar", "gzip", "unzip", "zip" }
+-- What loading a registry from a URL runs; each spec's PATH holds links to these and nothing else, so a program that
+-- isn't installed can be faked.
+local TOOLS = { "sh", "rm", "mkdir", "mv", "curl" }
 
 local function sh(command: string)
 	local ok = os.execute(command) as any
@@ -53,22 +53,10 @@ local function listing(dir: string): string
 	return capture(("test -d %q && /bin/ls -A %q || echo missing"):format(dir, dir))
 end
 
-local function sha256(path: string): string
-	return capture(("(sha256sum %q || shasum -a 256 %q) 2>/dev/null"):format(path, path)):match("^%x+")
-end
-
--- A folder of links to `names` (and the host's sha256 tool unless `no_sha`), to use as PATH.
-local function toolbox(names: {string}, no_sha?: boolean): string
+-- A folder of links to `names`, to use as PATH.
+local function toolbox(names: {string}): string
 	local dir = scratch()
-	local all: {string} = {}
 	for _, name in ipairs(names) do
-		all[#all + 1] = name
-	end
-	if not no_sha then
-		all[#all + 1] = "sha256sum"
-		all[#all + 1] = "shasum"
-	end
-	for _, name in ipairs(all) do
 		local path = capture("command -v " .. name .. " || true")
 		if path ~= "" then
 			sh(("ln -s %q %q"):format(path, dir .. "/" .. name))
@@ -92,6 +80,15 @@ local function with_path(path: string, body: function())
 	assert(ok, tostring(err))
 end
 
+-- Runs `body` with `registry.installed[id]` set to `program`, then puts it back.
+local function with_installed(id: string, program: string, body: function())
+	local original = registry.installed[id]
+	registry.installed[id] = program
+	local ok, err = pcall(body as function(): any)
+	registry.installed[id] = original
+	assert(ok, tostring(err))
+end
+
 local function agent(id: string, distribution: Distribution, extra?: {string: any}): Agent
 	local a: Agent = { id = id, name = id:upper(), version = "1.0.0", distribution = distribution }
 	for k, v in pairs(extra or {}) do
@@ -102,28 +99,6 @@ end
 
 local function fake_registry(agents: {Agent}): Registry
 	return { version = "1.0.0", agents = agents }
-end
-
--- An archive holding `files` (path -> text) made with `kind` ("tar.gz", "zip" or "raw"); returns its path.
-local function archive(dir: string, kind: string, files: {string: string}): string
-	local content = scratch()
-	for path, text in pairs(files) do
-		local folder = path:match("^(.*)/")
-		if folder then
-			sh(("mkdir -p %q"):format(content .. "/" .. folder))
-		end
-		write(content .. "/" .. path, text)
-	end
-	local out = dir .. "/agent." .. kind
-	if kind == "tar.gz" then
-		sh(("tar -czf %q -C %q ."):format(out, content))
-	elseif kind == "zip" then
-		sh(("cd %q && zip -qr %q ."):format(content, out))
-	else
-		local _, text = next(files)
-		write(out, text)
-	end
-	return out
 end
 
 describe("registry", function()
@@ -200,7 +175,10 @@ describe("registry", function()
 		it("uses the preview channel only when asked and only when it is newer", function()
 			local npx = { npx = { package = "a@1.0.0" } }
 			local ahead = agent("a", npx, {
-				preview = { version = "1.1.0-preview.1", distribution = { npx = { package = "a@1.1.0-preview.1" } } },
+				preview = {
+					version = "1.1.0-preview.1",
+					distribution = { npx = { package = "a@1.1.0-preview.1", args = { "--preview" } } },
+				},
 			})
 			local behind = agent("b", npx, {
 				preview = { version = "1.0.0-preview.3", distribution = { npx = { package = "b@1.0.0-preview.3" } } },
@@ -210,16 +188,21 @@ describe("registry", function()
 			assert.are.equal("1.0.0", registry.channel(behind, true))
 			assert.are.equal("1.0.0", registry.channel(agent("c", npx), true))
 
+			local reg = fake_registry({ ahead })
 			local bin = toolbox({})
-			script(bin, "npx")
-			with_path(bin, function()
-				local reg = fake_registry({ ahead })
-				local launch = assert(registry.resolve("a", { registry = reg, preview = true }))
-				assert.are.same({ "npx", "-y", "a@1.1.0-preview.1" }, launch.command)
-				assert.are.equal("1.1.0-preview.1", launch.version)
-				launch = assert(registry.resolve("a", { registry = reg }))
-				assert.are.same({ "npx", "-y", "a@1.0.0" }, launch.command)
+			script(bin, "a-agent")
+			with_installed("a", "a-agent", function()
+				with_path(bin, function()
+					local launch = assert(registry.resolve("a", { registry = reg, preview = true }))
+					assert.are.same({ "a-agent", "--preview" }, launch.command)
+					launch = assert(registry.resolve("a", { registry = reg }))
+					assert.are.same({ "a-agent" }, launch.command)
+				end)
 			end)
+			local hints = assert(registry.install_hints("a", { registry = reg, preview = true }))
+			assert.are.equal("npm install -g a@1.1.0-preview.1", hints[1].command)
+			hints = assert(registry.install_hints("a", { registry = reg }))
+			assert.are.equal("npm install -g a@1.0.0", hints[1].command)
 		end)
 	end)
 
@@ -235,85 +218,174 @@ describe("registry", function()
 	describe("resolve", function()
 		local npx_only = agent("npx-agent", {
 			npx = { package = "npx-agent@1.0.0", args = { "--acp" }, env = { A = "1" } },
+		}, { repository = "https://example.com/npx-agent" })
+		local uvx_only = agent("uvx-agent", { uvx = { package = "uvx-agent==1.0.0", args = { "serve" } } }, {
+			website = "https://example.com/uvx",
 		})
-		local uvx_only = agent("uvx-agent", { uvx = { package = "uvx-agent==1.0.0", args = { "serve" } } })
 		local both = agent("both", { npx = { package = "both@1.0.0" }, uvx = { package = "both==1.0.0" } })
-		local reg = fake_registry({ both, npx_only, uvx_only })
+		local binaries = agent("bin-agent", {
+			binary = {
+				["linux-x86_64"] = {
+					archive = "https://example.com/glibc.tar.gz",
+					cmd = "./bin-agent",
+					args = { "acp" },
+				},
+				["linux-x86_64-musl"] = {
+					archive = "https://example.com/musl.tar.gz",
+					sha256 = "ABCDEF",
+					cmd = "./bin-agent",
+					args = { "acp" },
+					env = { B = "2" },
+				},
+			},
+			npx = { package = "bin-agent@1.0.0", args = { "--npx" } },
+		})
+		local glibc_only = agent("glibc-agent", {
+			binary = { ["linux-x86_64"] = { archive = "https://example.com/glibc.zip", cmd = "glibc-agent" } },
+		})
+		local reg = fake_registry({ binaries, both, glibc_only, npx_only, uvx_only })
 
-		it("runs npm packages through npx and PyPI packages through uvx", function()
+		it("starts an installed program on PATH, with the registry's arguments", function()
+			local bin = toolbox({})
+			script(bin, "my-agent")
+			with_installed("npx-agent", "my-agent", function()
+				with_path(bin, function()
+					local launch = assert(registry.resolve("npx-agent", { registry = reg }))
+					assert.are.same({ "my-agent", "--acp" }, launch.command)
+					assert.are.same({ A = "1" }, launch.env)
+					assert.are.equal("installed", launch.kind)
+					assert.are.equal("npx-agent", launch.id)
+					assert.are.equal("NPX-AGENT", launch.name)
+				end)
+			end)
+			-- the platform's binary gives the arguments when there is one, else the npm package
+			with_installed("bin-agent", "my-agent", function()
+				with_path(bin, function()
+					local launch = assert(
+						registry.resolve("bin-agent", { registry = reg, platform = "linux-x86_64-musl" })
+					)
+					assert.are.same({ "my-agent", "acp" }, launch.command)
+					assert.are.same({ B = "2" }, launch.env)
+					launch = assert(registry.resolve("bin-agent", { registry = reg, platform = "darwin-aarch64" }))
+					assert.are.same({ "my-agent", "--npx" }, launch.command)
+				end)
+			end)
+			-- an agent with none of these gets no arguments
+			local bare = fake_registry({ agent("bare", { binary = {} }) })
+			with_installed("bare", "my-agent", function()
+				with_path(bin, function()
+					local launch = assert(registry.resolve("bare", { registry = bare, platform = "test-os" }))
+					assert.are.same({ "my-agent" }, launch.command)
+				end)
+			end)
+		end)
+
+		it("never runs npx or uvx, and says how to install an npm agent", function()
 			local bin = toolbox({})
 			script(bin, "npx")
 			script(bin, "uvx")
-			with_path(bin, function()
-				local launch = assert(registry.resolve("npx-agent", { registry = reg }))
-				assert.are.same({ "npx", "-y", "npx-agent@1.0.0", "--acp" }, launch.command)
-				assert.are.same({ A = "1" }, launch.env)
-				assert.are.equal("npx", launch.kind)
-				assert.are.equal("npx-agent", launch.id)
-				assert.are.equal("NPX-AGENT", launch.name)
-				assert.are.equal("1.0.0", launch.version)
-				launch = assert(registry.resolve("uvx-agent", { registry = reg }))
-				assert.are.same({ "uvx", "uvx-agent==1.0.0", "serve" }, launch.command)
-				launch = assert(registry.resolve("both", { registry = reg, kind = "uvx" }))
-				assert.are.same({ "uvx", "both==1.0.0" }, launch.command)
+			with_installed("npx-agent", "npx-agent-acp", function()
+				with_path(bin, function()
+					local launch, err = registry.resolve("npx-agent", { registry = reg })
+					assert.is_nil(launch)
+					assert.are.equal(table.concat({
+						"cannot start NPX-AGENT (npx-agent): npx-agent-acp is not on PATH; lua-acp-client never "
+							.. "installs agents; install it yourself:",
+						"  - npm install -g npx-agent@1.0.0 (needs Node.js)",
+						"  See https://example.com/npx-agent.",
+						'Or give a custom agent with a command that starts it: agents = { ["npx-agent"] = '
+							.. '{ command = "..." } } or the same entry in a config file.',
+					}, "\n"), err)
+				end)
+			end)
+			assert.are.same({
+				{ kind = "npm", command = "npm install -g npx-agent@1.0.0", needs = "Node.js" },
+			}, registry.install_hints("npx-agent", { registry = reg }))
+		end)
+
+		it("says how to install a uv agent, and both ways when there are two", function()
+			with_installed("uvx-agent", "uvx-agent", function()
+				local hints = assert(registry.install_hints("uvx-agent", { registry = reg }))
+				assert.are.same({
+					{ kind = "uv", command = "uv tool install uvx-agent==1.0.0", needs = "uv", program = "uvx-agent" },
+				}, hints)
+				with_path(toolbox({}), function()
+					local _, err = registry.resolve("uvx-agent", { registry = reg })
+					assert.truthy(
+						err:find(
+							"\n  - uv tool install uvx-agent==1.0.0 (needs uv: https://docs.astral.sh/uv/)\n",
+							1,
+							true
+						)
+					)
+					assert.truthy(err:find("\n  See https://example.com/uvx.\n", 1, true))
+				end)
+			end)
+			local hints = assert(registry.install_hints("both", { registry = reg }))
+			assert.are.equal("npm", hints[1].kind)
+			assert.are.equal("uv", hints[2].kind)
+		end)
+
+		it("names the binary for this platform: only a musl build on musl, none when there is none", function()
+			local musl = registry.platform("Linux", "x64", true)
+			with_installed("bin-agent", "bin-agent", function()
+				local hints = assert(registry.install_hints("bin-agent", { registry = reg, platform = musl }))
+				assert.are.same({
+					kind = "binary",
+					url = "https://example.com/musl.tar.gz",
+					sha256 = "ABCDEF",
+					cmd = "./bin-agent",
+					program = "bin-agent",
+				}, hints[2])
+				hints = assert(registry.install_hints("bin-agent", { registry = reg, platform = "linux-x86_64" }))
+				assert.are.equal("https://example.com/glibc.tar.gz", hints[2].url)
+				assert.is_nil(hints[2].sha256)
+				with_path(toolbox({}), function()
+					local _, err = registry.resolve("bin-agent", { registry = reg, platform = musl })
+					assert.truthy(
+						err:find(
+							"\n  - download https://example.com/musl.tar.gz (sha256 abcdef) and put its ./bin-agent on "
+								.. "PATH as bin-agent\n",
+							1,
+							true
+						)
+					)
+					assert.is_nil(err:find("glibc", 1, true))
+				end)
+			end)
+			assert.are.same({}, registry.install_hints("glibc-agent", { registry = reg, platform = musl }))
+			with_installed("glibc-agent", "glibc-agent", function()
+				with_path(toolbox({}), function()
+					local _, err = registry.resolve("glibc-agent", { registry = reg, platform = musl })
+					assert.truthy(
+						err:find("\n  - the registry offers no way to install it on linux-x86_64-musl\n", 1, true)
+					)
+				end)
 			end)
 		end)
 
-		it("says what is missing when npx or uvx is", function()
+		it("says when it doesn't know which program an agent installs", function()
 			with_path(toolbox({}), function()
-				local launch, err = registry.resolve("npx-agent", { registry = reg })
-				assert.is_nil(launch)
-				assert.are.equal("cannot start npx-agent (NPX-AGENT): npx not found: install Node.js", err)
-				launch, err = registry.resolve("uvx-agent", { registry = reg })
-				assert.are.equal(
-					"cannot start uvx-agent (UVX-AGENT): uvx not found: install uv (https://docs.astral.sh/uv/)",
-					err
-				)
-				launch, err = registry.resolve("both", { registry = reg, offline = true })
-				assert.are.equal(
-					"cannot start both (BOTH): npx downloads its package and downloads are off (offline); "
-						.. "uvx downloads its package and downloads are off (offline)",
-					err
-				)
-				launch, err = registry.resolve("npx-agent", { registry = reg, kind = "binary" })
-				assert.are.equal("cannot start npx-agent (NPX-AGENT): it has no binary distribution", err)
+				local _, err = registry.resolve("glibc-agent", { registry = reg, platform = "linux-x86_64" })
+				assert.are.equal(table.concat({
+					"cannot start GLIBC-AGENT (glibc-agent): lua-acp-client doesn't know which program it installs, "
+						.. "so it can't find it on PATH, and it never installs agents. Install it yourself:",
+					"  - download https://example.com/glibc.zip and put its glibc-agent on PATH",
+					'Then give a custom agent with a command that starts it: agents = { ["glibc-agent"] = '
+						.. '{ command = "..." } } or the same entry in a config file.',
+				}, "\n"), err)
 			end)
 		end)
 
-		it("starts an installed program first, with the registry's arguments", function()
-			local bin = toolbox({})
-			script(bin, "npx")
-			script(bin, "my-agent")
-			registry.installed["npx-agent"] = "my-agent"
-			registry.installed["both"] = "not-installed"
-			with_path(bin, function()
-				local launch = assert(registry.resolve("npx-agent", { registry = reg }))
-				assert.are.same({ "my-agent", "--acp" }, launch.command)
-				assert.are.same({ A = "1" }, launch.env)
-				assert.are.equal("installed", launch.kind)
-				assert.is_nil(launch.version)
-				-- forced past it
-				launch = assert(registry.resolve("npx-agent", { registry = reg, kind = "npx" }))
-				assert.are.equal("npx", launch.kind)
-				-- not installed: falls through to npx
-				launch = assert(registry.resolve("both", { registry = reg }))
-				assert.are.equal("npx", launch.kind)
-				local _, err = registry.resolve("both", { registry = reg, kind = "installed" })
-				assert.are.equal("cannot start both (BOTH): not-installed is not on PATH", err)
-				_, err = registry.resolve("uvx-agent", { registry = reg, kind = "installed" })
-				assert.are.equal("cannot start uvx-agent (UVX-AGENT): it has no installed distribution", err)
-			end)
-			with_path(toolbox({}), function()
-				local _, err = registry.resolve("both", { registry = reg })
-				assert.are.equal(
-					"cannot start both (BOTH): not-installed is not on PATH; npx not found: install Node.js; "
-						.. "uvx not found: install uv (https://docs.astral.sh/uv/); "
-						.. "or install not-installed and put it on PATH",
-					err
-				)
-			end)
-			registry.installed["npx-agent"] = nil
-			registry.installed["both"] = nil
+		it("lists install hints only for registry ids", function()
+			local hints, err = registry.install_hints("no-such-agent", { registry = reg })
+			assert.is_nil(hints)
+			assert.are.equal("no-such-agent is not an ACP registry id", err)
+			hints = assert(registry.install_hints(npx_only))
+			assert.are.equal("npm install -g npx-agent@1.0.0", hints[1].command)
+			hints = assert(registry.install_hints("claude-acp"))
+			assert.truthy(#hints >= 1)
+			assert.are.equal("claude-agent-acp", hints[1].program)
 		end)
 
 		it("treats anything that is not an id as a command", function()
@@ -354,33 +426,47 @@ describe("registry", function()
 			local _, err = registry.resolve({ name = "nothing" })
 			assert.are.equal("the custom agent ? has no command", err)
 
+			-- a custom entry replaces a registry agent that isn't installed, npx included when the user asks for it
 			local agents = {
-				["npx-agent"] = { command = "./node_modules/.bin/npx-agent --acp" },
+				["npx-agent"] = { command = "npx -y npx-agent@1.0.0 --acp" },
 				["command-code"] = { command = { "cmd", "acp" } },
 			}
-			launch = assert(registry.resolve("npx-agent", { registry = reg, agents = agents }))
-			assert.are.same({ "./node_modules/.bin/npx-agent", "--acp" }, launch.command)
-			assert.are.equal("npx-agent", launch.id)
+			with_path(toolbox({}), function()
+				launch = assert(registry.resolve("npx-agent", { registry = reg, agents = agents }))
+				assert.are.same({ "npx", "-y", "npx-agent@1.0.0", "--acp" }, launch.command)
+				assert.are.equal("npx-agent", launch.id)
+				assert.are.equal("custom", launch.kind)
+			end)
 			launch = assert(registry.resolve("command-code", { registry = reg, agents = agents }))
 			assert.are.same({ "cmd", "acp" }, launch.command)
 			assert.are.equal("command-code", launch.id)
 		end)
 
-		it("takes a custom agent with a registry-style distribution", function()
+		it("takes a custom agent with a registry-style distribution, and never installs it", function()
+			local custom = { distribution = { npx = { package = "mine@2.0.0", args = { "--acp" } } } }
+			with_path(toolbox({}), function()
+				local launch, err = registry.resolve("mine", { registry = reg, agents = { mine = custom } })
+				assert.is_nil(launch)
+				assert.truthy(err:match("^cannot start mine %(mine%): lua%-acp%-client doesn't know"))
+				assert.truthy(err:find("\n  - npm install -g mine@2.0.0 (needs Node.js)\n", 1, true))
+				launch, err = registry.resolve({
+					id = "x",
+					name = "X",
+					version = "3.0.0",
+					distribution = custom.distribution,
+				})
+				assert.truthy(err:match("^cannot start X %(x%)"))
+				launch, err = registry.resolve({ distribution = custom.distribution })
+				assert.truthy(err:match("^cannot start custom %(custom%)"))
+			end)
 			local bin = toolbox({})
-			script(bin, "npx")
-			with_path(bin, function()
-				local custom = { distribution = { npx = { package = "mine@2.0.0" } } }
-				local launch = assert(registry.resolve("mine", { registry = reg, agents = { mine = custom } }))
-				assert.are.same({ "npx", "-y", "mine@2.0.0" }, launch.command)
-				assert.are.equal("mine", launch.id)
-				assert.are.equal("0.0.0", launch.version)
-				launch = assert(
-					registry.resolve({ id = "x", name = "X", version = "3.0.0", distribution = custom.distribution })
-				)
-				assert.are.equal("3.0.0", launch.version)
-				launch = assert(registry.resolve({ distribution = custom.distribution }))
-				assert.are.equal("custom", launch.id)
+			script(bin, "mine-acp")
+			with_installed("mine", "mine-acp", function()
+				with_path(bin, function()
+					local launch = assert(registry.resolve("mine", { registry = reg, agents = { mine = custom } }))
+					assert.are.same({ "mine-acp", "--acp" }, launch.command)
+					assert.are.equal("mine", launch.id)
+				end)
 			end)
 		end)
 	end)
@@ -430,226 +516,6 @@ describe("registry", function()
 			assert.truthy(try('{"agents": {"a": {"command": [1]}}}'):match("agents%.a needs a command"))
 			assert.truthy(try('{"agents": {"a": {}}}'):match("agents%.a needs a command"))
 			assert.truthy(try('{"agents": {"a": {"command": "x", "args": "y"}}}'):match("agents%.a needs a command"))
-		end)
-	end)
-
-	describe("binary downloads", function()
-		local tools = toolbox(TOOLS)
-		local served = scratch()
-		local PROGRAM = "#!/bin/sh\necho agent \"$@\"\n"
-
-		local function binary(id: string, target: {string: any}, platform?: string): Registry
-			return fake_registry({ agent(id, { binary = { [platform or "test-os"] = target as registry.Target } }) })
-		end
-
-		it("downloads, checks, extracts and caches a .tar.gz", function()
-			local path = archive(served, "tar.gz", { ["bin/agent"] = PROGRAM })
-			local reg = binary("tgz", {
-				archive = "file://" .. path,
-				sha256 = sha256(path):upper(),
-				cmd = "./bin/agent",
-				args = { "acp" },
-				env = { B = "2" },
-			})
-			local cache = scratch()
-			with_path(tools, function()
-				local launch = assert(
-					registry.resolve("tgz", { registry = reg, platform = "test-os", cache_dir = cache })
-				)
-				assert.are.same({ cache .. "/agents/tgz/1.0.0/test-os/bin/agent", "acp" }, launch.command)
-				assert.are.same({ B = "2" }, launch.env)
-				assert.are.equal("binary", launch.kind)
-				local ran = assert(process.run({ command = launch.command }))
-				assert.are.equal("agent acp\n", ran.stdout)
-			end)
-			-- cached: no tools, no network needed
-			os.remove(path)
-			with_path(toolbox({}), function()
-				local launch = assert(
-					registry.resolve("tgz", { registry = reg, platform = "test-os", cache_dir = cache, offline = true })
-				)
-				assert.are.equal(cache .. "/agents/tgz/1.0.0/test-os/bin/agent", launch.command[1])
-			end)
-		end)
-
-		it("extracts a .zip, and keeps a raw binary under its cmd", function()
-			local zip = archive(served, "zip", { agent = PROGRAM })
-			local raw = archive(served, "raw", { x = PROGRAM })
-			local cache = scratch()
-			with_path(tools, function()
-				local launch = assert(registry.resolve("z", {
-					registry = binary("z", { archive = "file://" .. zip, cmd = "agent" }),
-					platform = "test-os",
-					cache_dir = cache,
-				}))
-				assert.are.equal("agent\n", assert(process.run({ command = launch.command })).stdout)
-				launch = assert(registry.resolve("r", {
-					registry = binary("r", {
-						archive = "file://" .. raw .. "?file=agent-linux",
-						cmd = "./dist/agent",
-					}),
-					platform = "test-os",
-					cache_dir = cache,
-				}))
-				assert.are.equal(cache .. "/agents/r/1.0.0/test-os/dist/agent", launch.command[1])
-				assert.are.equal("agent\n", assert(process.run({ command = launch.command })).stdout)
-			end)
-		end)
-
-		it("keeps a custom agent's id to one folder in the cache", function()
-			local path = archive(served, "tar.gz", { agent = PROGRAM })
-			local cache = scratch()
-			local custom = {
-				distribution = { binary = { ["test-os"] = { archive = "file://" .. path, cmd = "agent" } } },
-			}
-			with_path(tools, function()
-				local launch = assert(registry.resolve("../../escape", {
-					agents = { ["../../escape"] = custom },
-					platform = "test-os",
-					cache_dir = cache,
-				}))
-				assert.are.equal(cache .. "/agents/__.._escape/0.0.0/test-os/agent", launch.command[1])
-			end)
-		end)
-
-		it("refuses a download whose SHA-256 doesn't match, and cleans up", function()
-			local path = archive(served, "tar.gz", { agent = PROGRAM })
-			local cache = scratch()
-			local hash = sha256(path)
-			with_path(tools, function()
-				local launch, err = registry.resolve("bad", {
-					registry = binary("bad", { archive = "file://" .. path, sha256 = ("0"):rep(64), cmd = "agent" }),
-					platform = "test-os",
-					cache_dir = cache,
-				})
-				assert.is_nil(launch)
-				assert.truthy(
-					err:find(
-						"SHA-256 mismatch for file://" .. path .. ": expected " .. ("0"):rep(64) .. ", got " .. hash,
-						1,
-						true
-					)
-				)
-			end)
-			-- the partial download and extraction are gone
-			assert.are.equal("", listing(cache .. "/agents/bad/1.0.0"))
-		end)
-
-		it("says what went wrong with a download", function()
-			local path = archive(served, "tar.gz", { agent = PROGRAM })
-			local hash = sha256(path)
-			local cache = scratch()
-			local function fails(target: {string: any}, options?: registry.ResolveOptions): string
-				options = options or {}
-				options.registry, options.platform, options.cache_dir = binary("f", target), "test-os", cache
-				local launch, err = registry.resolve("f", options)
-				assert.is_nil(launch)
-				return err
-			end
-			with_path(tools, function()
-				assert.truthy(
-					fails({ archive = "file://" .. served .. "/missing.tar.gz", cmd = "agent" }):match(
-						"curl failed: curl: %(%d+%)"
-					)
-				)
-				assert.truthy(fails({ archive = "file://" .. path, cmd = "other" }):match("has no other$"))
-				assert.truthy(
-					fails({ archive = "file://" .. path, cmd = "../agent" }):match(
-						'cmd "%.%./agent" leaves the archive'
-					)
-				)
-				assert.truthy(fails({ archive = "file://" .. path, cmd = "/bin/sh" }):match("leaves the archive"))
-				assert.truthy(fails({ archive = "file://" .. path, cmd = ".\\agent.exe" }):match("leaves the archive"))
-				assert.truthy(
-					fails({ archive = "https://example.com/agent.dmg", cmd = "agent" }):match(
-						"installer archives are not supported: https://example%.com/agent%.dmg"
-					)
-				)
-				assert.truthy(
-					fails({ archive = "file://" .. path, cmd = "agent" }, { offline = true }):match(
-						"its binary isn't downloaded and downloads are off %(offline%)"
-					)
-				)
-				local reg = binary("f", { archive = "file://" .. path, cmd = "agent" }, "other-os")
-				local _, err = registry.resolve("f", { registry = reg, platform = "test-os", cache_dir = cache })
-				assert.are.equal("cannot start f (F): no binary for test-os", err)
-			end)
-			with_path(toolbox({ "rm", "mkdir", "mv", "chmod", "curl" }), function()
-				assert.truthy(fails({ archive = "file://" .. path, cmd = "agent" }):match("tar not found: install it"))
-			end)
-			with_path(toolbox({ "rm", "mkdir", "mv", "chmod", "curl", "tar", "gzip" }, true), function()
-				assert.truthy(
-					fails({ archive = "file://" .. path, sha256 = hash, cmd = "agent" }):match(
-						"sha256sum and shasum not found"
-					)
-				)
-			end)
-			-- a hashing tool that fails
-			local broken = toolbox({ "rm", "mkdir", "mv", "chmod", "curl", "tar", "gzip" }, true)
-			script(broken, "sha256sum", "echo broken >&2; exit 1")
-			with_path(broken, function()
-				assert.truthy(
-					fails({ archive = "file://" .. path, sha256 = hash, cmd = "agent" }):match("cannot hash .*: broken")
-				)
-			end)
-			-- shasum when there is no sha256sum (a fake one here, so both systems take this path)
-			local only_shasum = toolbox({ "rm", "mkdir", "mv", "chmod", "curl", "tar", "gzip" }, true)
-			local own = scratch()
-			script(only_shasum, "shasum", ('[ "$1 $2" = "-a 256" ] && echo "%s  $3"'):format(hash))
-			with_path(only_shasum, function()
-				local launch = assert(registry.resolve("f", {
-					registry = binary("f", { archive = "file://" .. path, sha256 = hash, cmd = "agent" }),
-					platform = "test-os",
-					cache_dir = own,
-				}))
-				assert.are.equal(own .. "/agents/f/1.0.0/test-os/agent", launch.command[1])
-			end)
-			-- a step that can't start at all
-			local no_rm = toolbox({ "mkdir", "mv", "chmod", "curl", "tar", "gzip" })
-			with_path(no_rm, function()
-				assert.truthy(
-					fails({ archive = "file://" .. path, cmd = "agent" }):match("cannot start rm: not found on PATH")
-				)
-			end)
-		end)
-
-		it("picks the musl build on musl, and has no binary when there is none", function()
-			local glibc = archive(scratch(), "raw", { x = "#!/bin/sh\necho glibc\n" })
-			local musl = archive(scratch(), "raw", { x = "#!/bin/sh\necho musl\n" })
-			local reg = fake_registry({
-				agent("m", {
-					binary = {
-						["linux-x86_64"] = { archive = "file://" .. glibc, cmd = "agent" },
-						["linux-x86_64-musl"] = { archive = "file://" .. musl, cmd = "agent" },
-					},
-				}),
-				agent("g", { binary = { ["linux-x86_64"] = { archive = "file://" .. glibc, cmd = "agent" } } }),
-			})
-			local cache = scratch()
-			with_path(tools, function()
-				local platform = registry.platform("Linux", "x64", true)
-				local launch = assert(registry.resolve("m", { registry = reg, platform = platform, cache_dir = cache }))
-				assert.are.equal("musl\n", assert(process.run({ command = launch.command })).stdout)
-				launch = assert(registry.resolve("m", { registry = reg, platform = "linux-x86_64", cache_dir = cache }))
-				assert.are.equal("glibc\n", assert(process.run({ command = launch.command })).stdout)
-				local _, err = registry.resolve("g", { registry = reg, platform = platform, cache_dir = cache })
-				assert.are.equal("cannot start g (G): no binary for linux-x86_64-musl", err)
-			end)
-		end)
-
-		it("falls back from a missing binary to npx", function()
-			local bin = toolbox({})
-			script(bin, "npx")
-			local reg = fake_registry({
-				agent("fb", {
-					binary = { ["other-os"] = { archive = "file:///nothing", cmd = "agent" } },
-					npx = { package = "fb@1.0.0" },
-				}),
-			})
-			with_path(bin, function()
-				local launch = assert(registry.resolve("fb", { registry = reg, platform = "test-os" }))
-				assert.are.same({ "npx", "-y", "fb@1.0.0" }, launch.command)
-			end)
 		end)
 	end)
 
@@ -711,6 +577,16 @@ describe("registry", function()
 			end)
 		end)
 
+		it("says why a download failed", function()
+			-- a step that can't start at all
+			local cache = scratch()
+			with_path(toolbox({ "curl", "mv" }), function()
+				local reg, err = registry.load("file:///no/such/registry.json", { cache_dir = cache })
+				assert.is_nil(reg)
+				assert.truthy(err:match("cannot start mkdir: not found on PATH"))
+			end)
+		end)
+
 		it("keeps downloads under XDG_CACHE_HOME, else ~/.cache", function()
 			local cache = scratch()
 			local original = os.getenv("XDG_CACHE_HOME")
@@ -756,6 +632,15 @@ describe("registry", function()
 			local c, err = acp.spawn({ agent = "no-such-agent-anywhere" })
 			assert.is_nil(c)
 			assert.truthy(err:match("^unknown agent no%-such%-agent%-anywhere"))
+			-- a registry agent that isn't installed: the message says how to install it
+			with_path(toolbox({}), function()
+				c, err = acp.spawn({ agent = "claude-acp" })
+				assert.is_nil(c)
+				assert.truthy(
+					err:match("^cannot start Claude Agent %(claude%-acp%): claude%-agent%-acp is not on PATH")
+				)
+				assert.truthy(err:find("\n  - npm install -g @agentclientprotocol/claude-agent-acp@", 1, true))
+			end)
 			assert.has_error(function()
 				acp.spawn({})
 			end, "acp.spawn needs a command or an agent")
