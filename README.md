@@ -96,18 +96,25 @@ and the agent itself must be installed too.
 | Devin               | `{ "devin", "acp" }`                                   | —                                                             | No                                                                      |
 | Any other           | its ACP command                                        |                                                               | see the [ACP registry](https://github.com/agentclientprotocol/registry) |
 
-`command` is any program and its arguments: this library never runs `npx` or installs anything itself. The `npx`
-commands above fetch the adapter on first use. To install an adapter yourself instead, for example to pin its version
-or to run without network access, install it with npm and pass the path of the binary it installs:
+`command` is any program and its arguments, so **anything that starts the agent works**: a name on `PATH`, a full path,
+a package manager's runner, a wrapper script. This library never runs `npx` or installs anything itself. The `npx`
+forms above fetch the agent on first use; to pin a version or run without network access, install it yourself, any of
+these ways:
 
 ```sh
-npm install --global @agentclientprotocol/claude-agent-acp @agentclientprotocol/codex-acp
+npm install --global @agentclientprotocol/claude-agent-acp      # on PATH for every project
+npm install --save-dev @agentclientprotocol/claude-agent-acp    # a dependency of your repo, version in its lockfile
 ```
 
 ```lua
-acp.spawn({ command = { "/usr/local/bin/claude-agent-acp" } }) -- or just "claude-agent-acp" if it is on PATH
-acp.spawn({ command = { "codex-acp" } })
+acp.spawn({ command = { "claude-agent-acp" } }) -- installed globally, on PATH
+acp.spawn({ command = { "/opt/agents/bin/claude-agent-acp" } }) -- a full path
+acp.spawn({ command = { "./node_modules/.bin/claude-agent-acp" } }) -- your repo's own dependency
+acp.spawn({ command = { "pnpm", "exec", "claude-agent-acp" } }) -- or through your package manager
+acp.spawn({ command = { "sh", "-c", "exec my-agent-wrapper --acp" } }) -- or any script that ends up running it
 ```
+
+A relative path is resolved from the process's current directory, or from `cwd` when you pass one to `acp.spawn`.
 
 **Node.js is not needed by this library.** It is needed by the agents marked **Yes**, which are Node programs
 (Claude Code, Codex and Pi among them, because their ACP adapters are), and by any agent
