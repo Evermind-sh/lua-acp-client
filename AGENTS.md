@@ -1,5 +1,17 @@
 # lua-acp-client
 
+<!-- evermind-home:start -->
+
+## Evermind home repo
+
+This repo is public. If you work on Evermind and can open its private home repo
+(`~/WebstormProjects/evermind-home`), read that repo's `AGENTS.md` before starting. If you can't, skip
+this section: everything needed to work here is in this file and `CONTRIBUTING.md`.
+
+_Generated from Evermind's home repo; edits to this block are overwritten._
+
+<!-- evermind-home:end -->
+
 ## This repo
 
 lua-acp-client, an Agent Client Protocol (ACP) client for LuaJIT, published to luarocks.org as the `lua-acp-client`
