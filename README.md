@@ -10,7 +10,7 @@
 An [Agent Client Protocol](https://agentclientprotocol.com) (ACP) client for [LuaJIT](https://luajit.org). ACP has
 two sides: the **agent** is the coding assistant that does the work, and the **client** is the program that starts it
 and talks to it, as an editor does. This library is the client side, so your Lua program can drive **any coding agent
-that speaks ACP**: Claude Code, Codex, Gemini CLI, GitHub Copilot CLI, OpenCode and [many more](#agents). It starts
+that speaks ACP**: Claude Code, Codex, Gemini CLI, Cursor, OpenCode, Pi and [many more](#agents). It starts
 the agent over stdio, sets up sessions, sends prompts and streams the replies. It answers the agent's permission requests
 and calls to MCP servers your program provides, and all of it runs on one event loop your program drives, so a game,
 an editor or a test runner keeps doing its own work while the agent thinks.
@@ -66,18 +66,35 @@ it tools of its own.
 
 ## Agents
 
-Pass the agent's command as `command`; nothing else in your program changes from one agent to another. Some agents
-speak ACP themselves. Claude Code and Codex don't: the ACP project publishes an adapter for each that speaks ACP on
-one side and the agent's own protocol on the other, and those adapters are npm packages.
+Pass the agent's command as `command`; nothing else in your program changes from one agent to another. Most agents
+speak ACP themselves. Claude Code, Codex and Pi don't: each has an adapter (for Claude Code and Codex, published by the
+ACP project) that speaks ACP on one side and the agent's own protocol on the other. The adapters are npm packages,
+and the agent itself must be installed too.
 
-| Agent              | `command`                                            | Needs                                                                      |
-| ------------------ | ---------------------------------------------------- | -------------------------------------------------------------------------- |
-| Claude Code        | `{ "npx", "@agentclientprotocol/claude-agent-acp" }` | **Node.js** (the adapter is an npm package)                                |
-| Codex              | `{ "npx", "@agentclientprotocol/codex-acp" }`        | **Node.js** (the adapter is an npm package)                                |
-| Gemini CLI         | `{ "gemini", "--acp" }`                              | Gemini CLI                                                                 |
-| GitHub Copilot CLI | `{ "copilot", "--acp", "--stdio" }`                  | Copilot CLI                                                                |
-| OpenCode           | `{ "opencode", "acp" }`                              | OpenCode                                                                   |
-| Any other          | its ACP command                                      | see [ACP's agent list](https://agentclientprotocol.com/get-started/agents) |
+| Agent               | `command` once installed                               | Without installing it                                         | Node.js                                                                 |
+| ------------------- | ------------------------------------------------------ | ------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| Claude Code         | `{ "claude-agent-acp" }`                               | `{ "npx", "@agentclientprotocol/claude-agent-acp" }`          | Yes (adapter)                                                           |
+| Codex               | `{ "codex-acp" }`                                      | `{ "npx", "@agentclientprotocol/codex-acp" }`                 | Yes (adapter)                                                           |
+| Gemini CLI          | `{ "gemini", "--acp" }`                                | `{ "npx", "@google/gemini-cli", "--acp" }`                    | Yes                                                                     |
+| GitHub Copilot CLI  | `{ "copilot", "--acp" }`                               | `{ "npx", "@github/copilot", "--acp" }`                       | Yes                                                                     |
+| Cursor              | `{ "cursor-agent", "acp" }`                            | —                                                             | No                                                                      |
+| OpenCode            | `{ "opencode", "acp" }`                                | `{ "npx", "opencode-ai", "acp" }`                             | Only for npx                                                            |
+| Command Code        | `{ "cmd", "acp" }`                                     | `{ "npx", "command-code", "acp" }`                            | Yes                                                                     |
+| Pi (through pi-acp) | `{ "pi-acp" }`                                         | `{ "npx", "pi-acp" }`                                         | Yes (adapter)                                                           |
+| Kilo                | `{ "kilo", "acp" }`                                    | `{ "npx", "@kilocode/cli", "acp" }`                           | Only for npx                                                            |
+| Amp                 | `{ "amp-acp" }`                                        | —                                                             | No                                                                      |
+| Cline               | `{ "cline", "--acp" }`                                 | `{ "npx", "cline", "--acp" }`                                 | Only for npx                                                            |
+| Goose               | `{ "goose", "acp" }`                                   | —                                                             | No                                                                      |
+| Factory Droid       | `{ "droid", "exec", "--output-format", "acp-daemon" }` | `{ "npx", "droid", "exec", "--output-format", "acp-daemon" }` | Only for npx                                                            |
+| Qwen Code           | `{ "qwen", "--acp" }`                                  | `{ "npx", "@qwen-code/qwen-code", "--acp" }`                  | Yes                                                                     |
+| Kimi Code           | `{ "kimi", "acp" }`                                    | `{ "npx", "@moonshot-ai/kimi-code", "acp" }`                  | Yes                                                                     |
+| Kiro CLI            | `{ "kiro-cli", "acp" }`                                | —                                                             | No                                                                      |
+| Mistral Vibe        | `{ "vibe-acp" }`                                       | —                                                             | No                                                                      |
+| Augment (Auggie)    | `{ "auggie", "--acp" }`                                | `{ "npx", "@augmentcode/auggie", "--acp" }`                   | Yes                                                                     |
+| Junie               | `{ "junie", "--acp=true" }`                            | —                                                             | No                                                                      |
+| Grok Build          | `{ "grok", "agent", "stdio" }`                         | `{ "npx", "@xai-official/grok", "agent", "stdio" }`           | Only for npx                                                            |
+| Devin               | `{ "devin", "acp" }`                                   | —                                                             | No                                                                      |
+| Any other           | its ACP command                                        |                                                               | see the [ACP registry](https://github.com/agentclientprotocol/registry) |
 
 `command` is any program and its arguments: this library never runs `npx` or installs anything itself. The `npx`
 commands above fetch the adapter on first use. To install an adapter yourself instead, for example to pin its version
@@ -92,13 +109,17 @@ acp.spawn({ command = { "/usr/local/bin/claude-agent-acp" } }) -- or just "claud
 acp.spawn({ command = { "codex-acp" } })
 ```
 
-**Node.js is needed only for the Claude Code and Codex adapters**, not by this library. A program that only ever
-starts agents with ACP built in needs nothing but LuaJIT and the agent. Each agent signs in with its own tools (for
+**Node.js is not needed by this library.** It is needed by the agents marked **Yes**, which are Node programs
+(Claude Code, Codex and Pi among them, because their ACP adapters are), and by any agent
+you start through `npx`. Agents marked **Only for npx** ship a native program through npm: npm needs Node to install them,
+but once installed they run without it. Agents marked **No** don't use npm at all. Each agent signs in with its own tools (for
 example `claude` or `codex login`) before you start it; this client doesn't handle authentication. Agents differ in
 what they offer: check `initialize`'s `agentCapabilities` (for example `mcpCapabilities.acp`, below) rather than
 assuming.
 
-The Claude Code and Codex adapters were run against this library; the other commands come from ACP's agent list.
+The Claude Code and Codex adapters were run against this library. The other commands come from the
+[ACP registry](https://github.com/agentclientprotocol/registry) and each agent's own docs, and haven't been run with it.
+Commands and package names change between agent releases; check the agent's own docs if one fails to start.
 
 ## Requirements
 
