@@ -2,9 +2,9 @@
 
 ### 🚀 Features
 
+- an Agent Client Protocol client for LuaJIT ([51f4101](https://github.com/Evermind-sh/lua-acp-client/commit/51f41013c))
 - resolve agents from the ACP registry and from custom commands ([#5](https://github.com/Evermind-sh/lua-acp-client/pull/5))
 - never install agents; tell the user how to install one ([#6](https://github.com/Evermind-sh/lua-acp-client/pull/6))
-- **nx-cloud:** set up nx cloud workspace ([#2](https://github.com/Evermind-sh/lua-acp-client/pull/2))
 
 ### 🩹 Fixes
 
