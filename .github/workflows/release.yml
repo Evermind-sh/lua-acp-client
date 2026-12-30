@@ -34,6 +34,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  # Build and test everything on this runner: never take a task's output from Nx Cloud's remote cache in a release.
+  NX_NO_CLOUD: "true"
   # The LuaRocks the publish job builds; keep in step with tools/install-luarocks.sh, which that job may not run.
   LUAROCKS_VERSION: 3.13.0
   LUAROCKS_SHA256: 245bf6ec560c042cb8948e3d661189292587c5949104677f1eecddc54dbe7e37
