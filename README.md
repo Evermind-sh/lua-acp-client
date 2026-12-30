@@ -7,19 +7,22 @@
 
 # lua-acp-client
 
-An [Agent Client Protocol](https://agentclientprotocol.com) (ACP) client for [LuaJIT](https://luajit.org). It starts
-a coding agent that speaks ACP over stdio (Claude Code through `claude-agent-acp`, Codex through `codex-acp`, Gemini
-CLI and others), sets up sessions, sends prompts and streams the replies. It answers the agent's permission requests
+An [Agent Client Protocol](https://agentclientprotocol.com) (ACP) client for [LuaJIT](https://luajit.org). ACP has
+two sides: the **agent** is the coding assistant that does the work, and the **client** is the program that starts it
+and talks to it, as an editor does. This library is the client side, so your Lua program can drive **any coding agent
+that speaks ACP**: Claude Code, Codex, Gemini CLI, GitHub Copilot CLI, OpenCode and [many more](#agents). It starts
+the agent over stdio, sets up sessions, sends prompts and streams the replies. It answers the agent's permission requests
 and calls to MCP servers your program provides, and all of it runs on one event loop your program drives, so a game,
 an editor or a test runner keeps doing its own work while the agent thinks.
 
 It is pure LuaJIT: child processes go through the FFI, so there is no C to compile, and the rock has no
-dependencies. It is written in [Teal](https://teal-language.org) and installed as plain Lua.
+dependencies. The agent is a separate program you install yourself; some agents need Node.js (see [Agents](#agents)). It is written in [Teal](https://teal-language.org) and installed as plain Lua.
 
 ```lua
 local acp = require("acp")
 
 local agent = assert(acp.spawn({
+	-- the agent to start: Claude Code here, or any other agent's command from the Agents section
 	command = { "npx", "@agentclientprotocol/claude-agent-acp" },
 	on_update = function(update)
 		if update.sessionUpdate == "agent_message_chunk" and update.content.type == "text" then
@@ -35,6 +38,7 @@ agent:close()
 ```
 
 - [Why](#why)
+- [Agents](#agents)
 - [Requirements](#requirements)
 - [Install](#install)
 - [Quick start](#quick-start)
@@ -60,13 +64,37 @@ Every Lua ACP client so far lives inside an editor and uses its event loop. This
 on LuaJIT (a plain script, a [LÖVE](https://love2d.org) game, a test runner) can start an agent, prompt it and offer
 it tools of its own.
 
+## Agents
+
+Pass the agent's command as `command`; nothing else in your program changes from one agent to another. Some agents
+speak ACP themselves. Claude Code and Codex don't: the ACP project publishes an adapter for each that speaks ACP on
+one side and the agent's own protocol on the other, and those adapters are npm packages.
+
+| Agent              | `command`                                            | Needs                                                                      |
+| ------------------ | ---------------------------------------------------- | -------------------------------------------------------------------------- |
+| Claude Code        | `{ "npx", "@agentclientprotocol/claude-agent-acp" }` | **Node.js** (the adapter is an npm package)                                |
+| Codex              | `{ "npx", "@agentclientprotocol/codex-acp" }`        | **Node.js** (the adapter is an npm package)                                |
+| Gemini CLI         | `{ "gemini", "--acp" }`                              | Gemini CLI                                                                 |
+| GitHub Copilot CLI | `{ "copilot", "--acp", "--stdio" }`                  | Copilot CLI                                                                |
+| OpenCode           | `{ "opencode", "acp" }`                              | OpenCode                                                                   |
+| Any other          | its ACP command                                      | see [ACP's agent list](https://agentclientprotocol.com/get-started/agents) |
+
+**Node.js is needed only for the Claude Code and Codex adapters**, not by this library. A program that only ever
+starts agents with ACP built in needs nothing but LuaJIT and the agent. Each agent signs in with its own tools (for
+example `claude` or `codex login`) before you start it; this client doesn't handle authentication. Agents differ in
+what they offer: check `initialize`'s `agentCapabilities` (for example `mcpCapabilities.acp`, below) rather than
+assuming.
+
+The Claude Code and Codex adapters were run against this library; the other commands come from ACP's agent list.
+
 ## Requirements
 
 - **LuaJIT 2.1.** Plain Lua 5.1 to 5.4 can't load it: `require("acp")` fails with a message saying so. LÖVE's LuaJIT
   works too, inside a game.
 - **macOS or Linux.** Windows is not supported.
-- **An ACP agent** to talk to, for example `npx @agentclientprotocol/claude-agent-acp` (needs Node.js) or
-  `codex-acp`. Each agent signs in with its own tools; this client doesn't do authentication.
+- **An agent** to talk to: any that speaks ACP ([Agents](#agents)). Claude Code and Codex go through adapters that
+  need **Node.js**; agents with ACP built in don't. Each agent signs in with its own tools; this client doesn't do
+  authentication.
 
 ## Install
 
