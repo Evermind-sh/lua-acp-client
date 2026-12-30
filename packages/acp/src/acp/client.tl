@@ -7,6 +7,7 @@
 -- authentication; `call` and `request` reach any method the agent has that this module doesn't wrap.
 local json = require("acp.json")
 local process = require("acp.process")
+local registry = require("acp.registry")
 local rpc = require("acp.rpc")
 
 local type Error = rpc.Error
@@ -135,6 +136,11 @@ end
 local record ClientOptions
 	-- The agent's command and arguments, for `client.spawn`.
 	command: {string}
+	-- Instead of `command`: the agent by ACP registry id ("claude-acp"), custom agent id, custom entry or command line,
+	-- which `acp.registry.resolve` turns into a command.
+	agent: string | registry.Custom
+	-- How `agent` is resolved: custom agents, a config file, the preview channel, the cache, offline...
+	registry: registry.ResolveOptions
 	-- The agent process's working directory and environment (see `acp.process`).
 	cwd: string
 	env: {string: string | boolean}
@@ -172,6 +178,8 @@ local record Client
 	-- The client's MCP servers: name -> server id, and server id -> name.
 	server_ids: {string: string}
 	server_names: {string: string}
+	-- How the agent was started, when `client.spawn` resolved an `agent`.
+	launch: registry.Launch
 	-- Why the agent is gone, once it is.
 	ended: string
 	stderr_tail: string
@@ -451,18 +459,35 @@ function client.new(transport: Transport, options?: ClientOptions): Client
 	return self
 end
 
--- Starts the agent (`options.command`) and returns a client for it, or nil and a message when it can't start.
+-- Starts the agent (`options.command`, or `options.agent` resolved through `acp.registry`) and returns a client for
+-- it, or nil and a message when it can't start.
 function client.spawn(options: ClientOptions): Client, string
-	local agent, err = process.spawn({
-		command = options.command,
-		cwd = options.cwd,
-		env = options.env,
-		stderr = options.stderr,
-	})
+	assert(options.command or options.agent, "acp.spawn needs a command or an agent")
+	local command, cwd, env = options.command, options.cwd, options.env
+	local launch: registry.Launch
+	if not command then
+		local err: string
+		launch, err = registry.resolve(options.agent, options.registry)
+		if not launch then
+			return nil, err
+		end
+		-- the host's variables win over the agent entry's
+		local merged: {string: string | boolean} = {}
+		for name, value in pairs(launch.env) do
+			merged[name] = value
+		end
+		for name, value in pairs(env or {}) do
+			merged[name] = value
+		end
+		command, cwd, env = launch.command, cwd or launch.cwd, merged
+	end
+	local agent, err = process.spawn({ command = command, cwd = cwd, env = env, stderr = options.stderr })
 	if not agent then
 		return nil, err
 	end
-	return client.new(agent as Transport, options)
+	local c = client.new(agent as Transport, options)
+	c.launch = launch
+	return c
 end
 
 function Client:report(message: string)

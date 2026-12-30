@@ -37,7 +37,7 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends \
-            luajit libluajit-5.1-dev build-essential unzip curl ca-certificates
+            luajit libluajit-5.1-dev build-essential unzip zip curl ca-certificates
       - name: Install LuaRocks
         run: tools/install-luarocks.sh
       - name: Install the Lua tools
