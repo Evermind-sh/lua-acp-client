@@ -4,6 +4,8 @@
 --   luajit examples/prompt.lua "<prompt>" <ACP registry id, or agent command...>
 --   luajit examples/prompt.lua "What is 2 + 3? Use the add tool." claude-acp
 --   luajit examples/prompt.lua "What is 2 + 3? Use the add tool." npx -y @agentclientprotocol/claude-agent-acp
+--
+-- A registry id needs the agent installed (the error says how); a command such as the npx one above is yours to run.
 local acp = require("acp")
 
 local text = assert(arg[1], 'usage: luajit examples/prompt.lua "<prompt>" <agent id or command...>')

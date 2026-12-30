@@ -42,7 +42,7 @@ packages/acp/
     client.tl             the ACP client: sessions, prompts, permission requests, MCP over ACP
     rpc.tl                JSON-RPC 2.0 over newline-delimited JSON
     process.tl            child processes with non-blocking pipes, through the FFI
-    registry.tl           resolving agents: ACP registry ids, custom agents, config files, binary downloads
+    registry.tl           resolving agents: ACP registry ids, custom agents, config files, install hints
     registry_data.tl      the ACP registry snapshot (generated: tools/update-registry.lua)
     registry_installed.tl each registry agent's installed program, kept by hand
     registry_types.tl     the registry's entry shapes
@@ -69,7 +69,7 @@ brand/                  the logo and colours
 | `pnpm format:check`                      | Checks the formatting without changing anything                             |
 | `pnpm check`                             | All of the above checks, as CI runs them                                    |
 
-To run the specs on Linux from a Mac, use Docker: install `luajit libluajit-5.1-dev build-essential unzip zip curl` in an
+To run the specs on Linux from a Mac, use Docker: install `luajit libluajit-5.1-dev build-essential unzip curl` in an
 `ubuntu:24.04` container, then run `tools/install-luarocks.sh`, `tools/setup.sh`, `luajit tools/compile.lua
 packages/acp` and `tools/test.sh packages/acp --coverage` in a copy of the checkout.
 
