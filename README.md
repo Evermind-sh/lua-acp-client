@@ -79,6 +79,19 @@ one side and the agent's own protocol on the other, and those adapters are npm p
 | OpenCode           | `{ "opencode", "acp" }`                              | OpenCode                                                                   |
 | Any other          | its ACP command                                      | see [ACP's agent list](https://agentclientprotocol.com/get-started/agents) |
 
+`command` is any program and its arguments: this library never runs `npx` or installs anything itself. The `npx`
+commands above fetch the adapter on first use. To install an adapter yourself instead, for example to pin its version
+or to run without network access, install it with npm and pass the path of the binary it installs:
+
+```sh
+npm install --global @agentclientprotocol/claude-agent-acp @agentclientprotocol/codex-acp
+```
+
+```lua
+acp.spawn({ command = { "/usr/local/bin/claude-agent-acp" } }) -- or just "claude-agent-acp" if it is on PATH
+acp.spawn({ command = { "codex-acp" } })
+```
+
 **Node.js is needed only for the Claude Code and Codex adapters**, not by this library. A program that only ever
 starts agents with ACP built in needs nothing but LuaJIT and the agent. Each agent signs in with its own tools (for
 example `claude` or `codex login`) before you start it; this client doesn't handle authentication. Agents differ in
