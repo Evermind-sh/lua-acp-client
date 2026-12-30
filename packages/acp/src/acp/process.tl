@@ -49,6 +49,15 @@ local record SpawnOptions
 	stderr: StderrMode
 end
 
+-- What `process.run` got from a command it ran to the end: its exit code (or the signal that killed it) and all it
+-- wrote.
+local record Ran
+	code: integer
+	signal: integer
+	stdout: string
+	stderr: string
+end
+
 -- What `Process:poll` read. A field is nil when nothing came on that pipe.
 local record Output
 	stdout: string
@@ -87,6 +96,7 @@ local record process
 	type Exit = Exit
 	type Output = Output
 	type Process = Process
+	type Ran = Ran
 	type SpawnOptions = SpawnOptions
 	type StderrMode = StderrMode
 
@@ -264,6 +274,11 @@ local function find_program(name: string, cwd: string): string, string
 	return nil, ("cannot start %s: not found on PATH"):format(name)
 end
 
+-- The program `name` would run (see `find_program`), or nil and why not: `process.which("npx")`.
+function process.which(name: string, cwd?: string): string, string
+	return find_program(name, cwd)
+end
+
 local function decode_status(status: integer): Exit
 	local signal = status % 128
 	if signal == 0 then
@@ -394,6 +409,27 @@ function process.spawn(options: SpawnOptions): Process, string
 		queued = 0,
 		buffer = ffi.new("char[?]", READ_SIZE),
 	}, process_mt)
+end
+
+-- Runs `options.command` to the end with nothing on its stdin and returns its exit and everything it wrote, or nil
+-- and a message when it can't start. Blocks until the command exits: for short helper commands (`curl`, `tar`), not
+-- for agents. `options.stderr` is ignored; stderr is always captured.
+function process.run(options: SpawnOptions): Ran, string
+	local p, err = process.spawn({ command = options.command, cwd = options.cwd, env = options.env, stderr = "pipe" })
+	if not p then
+		return nil, err
+	end
+	p:close_stdin()
+	local out, errors: {string}, {string} = {}, {}
+	while not p.stdout_closed or p.stderr_fd >= 0 do
+		local got = p:poll(-1)
+		if got then
+			out[#out + 1] = got.stdout
+			errors[#errors + 1] = got.stderr
+		end
+	end
+	local exit = p:wait(math.huge)
+	return { code = exit.code, signal = exit.signal, stdout = table.concat(out), stderr = table.concat(errors) }
 end
 
 -- Bytes queued for the child's stdin that the pipe hasn't taken yet.

@@ -26,6 +26,11 @@
       "dependsOn": ["pack"],
       "cache": true,
       "inputs": ["default", "{workspaceRoot}/examples/**/*"]
+    },
+    "update-registry": {
+      "command": "luajit tools/update-registry.lua && prettier --write packages/acp/src/acp/registry_data.tl",
+      "dependsOn": ["build"],
+      "cache": false
     }
   }
 }

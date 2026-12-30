@@ -42,6 +42,10 @@ packages/acp/
     client.tl             the ACP client: sessions, prompts, permission requests, MCP over ACP
     rpc.tl                JSON-RPC 2.0 over newline-delimited JSON
     process.tl            child processes with non-blocking pipes, through the FFI
+    registry.tl           resolving agents: ACP registry ids, custom agents, config files, binary downloads
+    registry_data.tl      the ACP registry snapshot (generated: tools/update-registry.lua)
+    registry_installed.tl each registry agent's installed program, kept by hand
+    registry_types.tl     the registry's entry shapes
     json.tl               JSON that keeps null and empty arrays
     mcp.tl                a small MCP server for tools
   spec/                 unit specs (busted)
@@ -54,17 +58,18 @@ brand/                  the logo and colours
 
 ## Commands
 
-| Command                        | What it does                                                               |
-| ------------------------------ | -------------------------------------------------------------------------- |
-| `pnpm nx build lua-acp-client` | Compiles the Teal into `dist/`                                             |
-| `pnpm nx lint lua-acp-client`  | Type-checks without writing anything; warnings are errors                  |
-| `pnpm nx test lua-acp-client`  | Runs the unit specs; fails below 100% line coverage                        |
-| `pnpm nx smoke lua-acp-client` | Packs the rock, installs it in a scratch tree and runs the example with it |
-| `pnpm format`                  | Formats the repo with Prettier, `.tl` files included                       |
-| `pnpm format:check`            | Checks the formatting without changing anything                            |
-| `pnpm check`                   | All of the above checks, as CI runs them                                   |
+| Command                                  | What it does                                                                |
+| ---------------------------------------- | --------------------------------------------------------------------------- |
+| `pnpm nx build lua-acp-client`           | Compiles the Teal into `dist/`                                              |
+| `pnpm nx lint lua-acp-client`            | Type-checks without writing anything; warnings are errors                   |
+| `pnpm nx test lua-acp-client`            | Runs the unit specs; fails below 100% line coverage                         |
+| `pnpm nx smoke lua-acp-client`           | Packs the rock, installs it in a scratch tree and runs the example with it  |
+| `pnpm nx update-registry lua-acp-client` | Regenerates the ACP registry snapshot from the published registry (network) |
+| `pnpm format`                            | Formats the repo with Prettier, `.tl` files included                        |
+| `pnpm format:check`                      | Checks the formatting without changing anything                             |
+| `pnpm check`                             | All of the above checks, as CI runs them                                    |
 
-To run the specs on Linux from a Mac, use Docker: install `luajit libluajit-5.1-dev build-essential unzip curl` in an
+To run the specs on Linux from a Mac, use Docker: install `luajit libluajit-5.1-dev build-essential unzip zip curl` in an
 `ubuntu:24.04` container, then run `tools/install-luarocks.sh`, `tools/setup.sh`, `luajit tools/compile.lua
 packages/acp` and `tools/test.sh packages/acp --coverage` in a copy of the checkout.
 
@@ -77,6 +82,10 @@ packages/acp` and `tools/test.sh packages/acp --coverage` in a copy of the check
   text says. Add a prompt to it for a new case.
 - **100% line coverage.** Every module is covered by the unit specs. A system call that is hard to make fail can be
   patched through `acp.process.sys` in a spec.
+- **The registry snapshot is generated.** Don't edit `registry_data.tl`; run `update-registry` and commit the result
+  (with a `feat:` or `fix:` title when agents change). When an agent's installed program is known, add it to
+  `registry_installed.tl`, and to the README's agent table if it is a well-known one: a spec checks both against the
+  snapshot.
 - **The README is part of the change.** Update it when an option, a method or a limit changes.
 
 ## Pull requests
