@@ -79,6 +79,16 @@ describe("process", function()
 		p:stop()
 	end)
 
+	it("finds a relative command from the working directory it is given", function()
+		-- /bin/sh relative to / is bin/sh; from anywhere else that path doesn't exist
+		local p = assert(process.spawn({ command = { "./bin/sh", "-c", "pwd" }, cwd = "/" }))
+		assert.are.equal("/\n", read_all(p))
+		p:stop()
+		local q, err = process.spawn({ command = { "./acp-no-such-program" }, cwd = "/" })
+		assert.is_nil(q)
+		assert.are.equal("cannot start ./acp-no-such-program: No such file or directory", err)
+	end)
+
 	it("says why a command can't start", function()
 		local p, err = process.spawn({ command = { "acp-no-such-command" } })
 		assert.is_nil(p)

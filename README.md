@@ -7,19 +7,22 @@
 
 # lua-acp-client
 
-An [Agent Client Protocol](https://agentclientprotocol.com) (ACP) client for [LuaJIT](https://luajit.org). It starts
-a coding agent that speaks ACP over stdio (Claude Code through `claude-agent-acp`, Codex through `codex-acp`, Gemini
-CLI and others), sets up sessions, sends prompts and streams the replies. It answers the agent's permission requests
+An [Agent Client Protocol](https://agentclientprotocol.com) (ACP) client for [LuaJIT](https://luajit.org). ACP has
+two sides: the **agent** is the coding assistant that does the work, and the **client** is the program that starts it
+and talks to it, as an editor does. This library is the client side, so your Lua program can drive **any coding agent
+that speaks ACP**: Claude Code, Codex, Gemini CLI, Cursor, OpenCode, Pi and [many more](#agents). It starts
+the agent over stdio, sets up sessions, sends prompts and streams the replies. It answers the agent's permission requests
 and calls to MCP servers your program provides, and all of it runs on one event loop your program drives, so a game,
 an editor or a test runner keeps doing its own work while the agent thinks.
 
 It is pure LuaJIT: child processes go through the FFI, so there is no C to compile, and the rock has no
-dependencies. It is written in [Teal](https://teal-language.org) and installed as plain Lua.
+dependencies. The agent is a separate program you install yourself; some agents need Node.js (see [Agents](#agents)). It is written in [Teal](https://teal-language.org) and installed as plain Lua.
 
 ```lua
 local acp = require("acp")
 
 local agent = assert(acp.spawn({
+	-- the agent to start: Claude Code here, or any other agent's command from the Agents section
 	command = { "npx", "@agentclientprotocol/claude-agent-acp" },
 	on_update = function(update)
 		if update.sessionUpdate == "agent_message_chunk" and update.content.type == "text" then
@@ -35,6 +38,7 @@ agent:close()
 ```
 
 - [Why](#why)
+- [Agents](#agents)
 - [Requirements](#requirements)
 - [Install](#install)
 - [Quick start](#quick-start)
@@ -60,13 +64,78 @@ Every Lua ACP client so far lives inside an editor and uses its event loop. This
 on LuaJIT (a plain script, a [LÖVE](https://love2d.org) game, a test runner) can start an agent, prompt it and offer
 it tools of its own.
 
+## Agents
+
+Pass the agent's command as `command`; nothing else in your program changes from one agent to another. Most agents
+speak ACP themselves. Claude Code, Codex and Pi don't: each has an adapter (for Claude Code and Codex, published by the
+ACP project) that speaks ACP on one side and the agent's own protocol on the other. The adapters are npm packages,
+and the agent itself must be installed too.
+
+| Agent               | `command` once installed                               | Without installing it                                         | Node.js                                                                 |
+| ------------------- | ------------------------------------------------------ | ------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| Claude Code         | `{ "claude-agent-acp" }`                               | `{ "npx", "@agentclientprotocol/claude-agent-acp" }`          | Yes (adapter)                                                           |
+| Codex               | `{ "codex-acp" }`                                      | `{ "npx", "@agentclientprotocol/codex-acp" }`                 | Yes (adapter)                                                           |
+| Gemini CLI          | `{ "gemini", "--acp" }`                                | `{ "npx", "@google/gemini-cli", "--acp" }`                    | Yes                                                                     |
+| GitHub Copilot CLI  | `{ "copilot", "--acp" }`                               | `{ "npx", "@github/copilot", "--acp" }`                       | Yes                                                                     |
+| Cursor              | `{ "cursor-agent", "acp" }`                            | —                                                             | No                                                                      |
+| OpenCode            | `{ "opencode", "acp" }`                                | `{ "npx", "opencode-ai", "acp" }`                             | Only for npx                                                            |
+| Command Code        | `{ "cmd", "acp" }`                                     | `{ "npx", "command-code", "acp" }`                            | Yes                                                                     |
+| Pi (through pi-acp) | `{ "pi-acp" }`                                         | `{ "npx", "pi-acp" }`                                         | Yes (adapter)                                                           |
+| Kilo                | `{ "kilo", "acp" }`                                    | `{ "npx", "@kilocode/cli", "acp" }`                           | Only for npx                                                            |
+| Amp                 | `{ "amp-acp" }`                                        | —                                                             | No                                                                      |
+| Cline               | `{ "cline", "--acp" }`                                 | `{ "npx", "cline", "--acp" }`                                 | Only for npx                                                            |
+| Goose               | `{ "goose", "acp" }`                                   | —                                                             | No                                                                      |
+| Factory Droid       | `{ "droid", "exec", "--output-format", "acp-daemon" }` | `{ "npx", "droid", "exec", "--output-format", "acp-daemon" }` | Only for npx                                                            |
+| Qwen Code           | `{ "qwen", "--acp" }`                                  | `{ "npx", "@qwen-code/qwen-code", "--acp" }`                  | Yes                                                                     |
+| Kimi Code           | `{ "kimi", "acp" }`                                    | `{ "npx", "@moonshot-ai/kimi-code", "acp" }`                  | Yes                                                                     |
+| Kiro CLI            | `{ "kiro-cli", "acp" }`                                | —                                                             | No                                                                      |
+| Mistral Vibe        | `{ "vibe-acp" }`                                       | —                                                             | No                                                                      |
+| Augment (Auggie)    | `{ "auggie", "--acp" }`                                | `{ "npx", "@augmentcode/auggie", "--acp" }`                   | Yes                                                                     |
+| Junie               | `{ "junie", "--acp=true" }`                            | —                                                             | No                                                                      |
+| Grok Build          | `{ "grok", "agent", "stdio" }`                         | `{ "npx", "@xai-official/grok", "agent", "stdio" }`           | Only for npx                                                            |
+| Devin               | `{ "devin", "acp" }`                                   | —                                                             | No                                                                      |
+| Any other           | its ACP command                                        |                                                               | see the [ACP registry](https://github.com/agentclientprotocol/registry) |
+
+`command` is any program and its arguments, so **anything that starts the agent works**: a name on `PATH`, a full path,
+a package manager's runner, a wrapper script. This library never runs `npx` or installs anything itself. The `npx`
+forms above fetch the agent on first use; to pin a version or run without network access, install it yourself, any of
+these ways:
+
+```sh
+npm install --global @agentclientprotocol/claude-agent-acp      # on PATH for every project
+npm install --save-dev @agentclientprotocol/claude-agent-acp    # a dependency of your repo, version in its lockfile
+```
+
+```lua
+acp.spawn({ command = { "claude-agent-acp" } }) -- installed globally, on PATH
+acp.spawn({ command = { "/opt/agents/bin/claude-agent-acp" } }) -- a full path
+acp.spawn({ command = { "./node_modules/.bin/claude-agent-acp" } }) -- your repo's own dependency
+acp.spawn({ command = { "pnpm", "exec", "claude-agent-acp" } }) -- or through your package manager
+acp.spawn({ command = { "sh", "-c", "exec my-agent-wrapper --acp" } }) -- or any script that ends up running it
+```
+
+A relative path is resolved from the process's current directory, or from `cwd` when you pass one to `acp.spawn`.
+
+**Node.js is not needed by this library.** It is needed by the agents marked **Yes**, which are Node programs
+(Claude Code, Codex and Pi among them, because their ACP adapters are), and by any agent
+you start through `npx`. Agents marked **Only for npx** ship a native program through npm: npm needs Node to install them,
+but once installed they run without it. Agents marked **No** don't use npm at all. Each agent signs in with its own tools (for
+example `claude` or `codex login`) before you start it; this client doesn't handle authentication. Agents differ in
+what they offer: check `initialize`'s `agentCapabilities` (for example `mcpCapabilities.acp`, below) rather than
+assuming.
+
+The Claude Code and Codex adapters were run against this library. The other commands come from the
+[ACP registry](https://github.com/agentclientprotocol/registry) and each agent's own docs, and haven't been run with it.
+Commands and package names change between agent releases; check the agent's own docs if one fails to start.
+
 ## Requirements
 
 - **LuaJIT 2.1.** Plain Lua 5.1 to 5.4 can't load it: `require("acp")` fails with a message saying so. LÖVE's LuaJIT
   works too, inside a game.
 - **macOS or Linux.** Windows is not supported.
-- **An ACP agent** to talk to, for example `npx @agentclientprotocol/claude-agent-acp` (needs Node.js) or
-  `codex-acp`. Each agent signs in with its own tools; this client doesn't do authentication.
+- **An agent** to talk to: any that speaks ACP ([Agents](#agents)). Claude Code and Codex go through adapters that
+  need **Node.js**; agents with ACP built in don't. Each agent signs in with its own tools; this client doesn't do
+  authentication.
 
 ## Install
 

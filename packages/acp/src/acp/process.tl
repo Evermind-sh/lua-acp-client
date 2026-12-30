@@ -244,12 +244,13 @@ local function environment(): {string: string}
 	return env
 end
 
--- The program `name` runs: itself when it holds a slash, else the first executable of that name on PATH. Checked
--- before spawning because not every system's posix_spawnp reports a program that can't run (under emulation, the
--- child just exits with 127).
-local function find_program(name: string): string, string
+-- The program `name` runs: itself when it holds a slash (a relative one from `cwd`, where the child starts, when
+-- given), else the first executable of that name on PATH. Checked before spawning because not every system's
+-- posix_spawnp reports a program that can't run (under emulation, the child just exits with 127).
+local function find_program(name: string, cwd: string): string, string
 	if name:find("/", 1, true) then
-		if sys.access(name, X_OK) as integer == 0 then
+		local path = (cwd and name:sub(1, 1) ~= "/") and (cwd .. "/" .. name) or name
+		if sys.access(path, X_OK) as integer == 0 then
 			return name
 		end
 		return nil, failure("cannot start " .. name)
@@ -286,7 +287,7 @@ function process.spawn(options: SpawnOptions): Process, string
 	assert(command and #command > 0, "process.spawn needs a command")
 	local stderr_mode = options.stderr or "inherit"
 	assert(stderr_mode == "inherit" or stderr_mode == "pipe" or stderr_mode == "null", "bad stderr mode")
-	local _, missing = find_program(command[1])
+	local _, missing = find_program(command[1], options.cwd)
 	if missing then
 		return nil, missing
 	end
