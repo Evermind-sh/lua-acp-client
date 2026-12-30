@@ -397,7 +397,7 @@ local function install(
 	local steps: {Step} = {
 		{ "rm", "-rf", partial, download },
 		{ "mkdir", "-p", partial },
-		{ "curl", "-fsSL", "-o", download, target.archive },
+		{ "curl", "-fsSL", "--proto-redir", "=https", "-o", download, target.archive },
 	}
 	if target.sha256 then
 		steps[#steps + 1] = function(): boolean, string
@@ -628,7 +628,7 @@ function registry.load(source?: string, options?: ResolveOptions): Registry, str
 		path = cached_registry(source, options)
 		local ok, err = run_steps({
 			{ "mkdir", "-p", (path:match("^(.*)/")) },
-			{ "curl", "-fsSL", "-o", path .. ".download", source },
+			{ "curl", "-fsSL", "--proto-redir", "=https", "-o", path .. ".download", source },
 			{ "mv", path .. ".download", path },
 		})
 		if not ok then
