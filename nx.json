@@ -50,5 +50,6 @@
       "commitMessage": "chore(release): {version}"
     }
   },
-  "analytics": false
+  "analytics": false,
+  "nxCloudId": "6b35733ab72f983fd3b36c8e"
 }
