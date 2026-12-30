@@ -1,0 +1,57 @@
+name: Bug report
+description: The client, a session, a prompt or a child process did something wrong
+labels: [bug]
+body:
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction
+      description: The smallest script that shows the problem, or a link to a repo with it.
+      render: lua
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: >-
+        The command you ran and everything it printed. If you can, set `on_error` and `stderr = "pipe"` and include
+        what they reported. Check the output for tokens or other secrets before posting it.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected
+      description: What you expected instead, and why.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: lua-acp-client version
+      description: '`luajit -e ''print(require("acp").VERSION)''`'
+    validations:
+      required: true
+  - type: input
+    id: agent
+    attributes:
+      label: Agent
+      description: The agent and its version, and the command you start it with.
+    validations:
+      required: true
+  - type: input
+    id: luajit
+    attributes:
+      label: LuaJIT version
+      description: "`luajit -v`, or the LÖVE version if it runs in LÖVE"
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      description: Name, version and CPU.
+    validations:
+      required: true

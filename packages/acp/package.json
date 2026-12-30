@@ -1,0 +1,6 @@
+{
+  "name": "lua-acp-client",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Not an npm package: holds the rock's version for Nx Release. The rock is built by tools/pack.lua."
+}

@@ -1,0 +1,13 @@
+.DS_Store
+node_modules/
+dist/
+coverage/
+.nx/*
+!.nx/pipelines/
+# the Lua tools tools/setup.sh installs, and luarocks' wrappers
+lua_modules/
+.luarocks/
+/lua
+/luarocks
+.scratch/
+*.rock

@@ -1,0 +1,54 @@
+{
+  "$schema": "./node_modules/nx/schemas/nx-schema.json",
+  "namedInputs": {
+    "default": ["{projectRoot}/**/*", "sharedGlobals"],
+    "sharedGlobals": ["{workspaceRoot}/tools/**/*", "{workspaceRoot}/types/**/*", "lua"],
+    "lua": [
+      {
+        "runtime": "luajit -v 2>/dev/null || echo no luajit"
+      },
+      {
+        "runtime": "cat lua_modules/lib/luarocks/rocks-5.1/manifest 2>/dev/null | cksum || echo no rocks"
+      }
+    ]
+  },
+  "targetDefaults": {
+    "build": {
+      "cache": true,
+      "inputs": ["default"]
+    },
+    "lint": {
+      "cache": true,
+      "inputs": ["default"]
+    },
+    "test": {
+      "cache": true,
+      "dependsOn": ["build"],
+      "inputs": ["default"]
+    }
+  },
+  "release": {
+    "projects": ["lua-acp-client"],
+    "releaseTag": {
+      "pattern": "v{version}"
+    },
+    "version": {
+      "versionActions": "tools/version-actions.cjs",
+      "conventionalCommits": true
+    },
+    "changelog": {
+      "workspaceChangelog": {
+        "file": "{workspaceRoot}/CHANGELOG.md",
+        "createRelease": "github",
+        "renderOptions": {
+          "authors": false
+        }
+      },
+      "projectChangelogs": false
+    },
+    "git": {
+      "commitMessage": "chore(release): {version}"
+    }
+  },
+  "analytics": false
+}

@@ -1,0 +1,14 @@
+{
+  "printWidth": 120,
+  "overrides": [
+    {
+      "files": "*.tl",
+      "options": {
+        "plugins": ["@evermind-sh/prettier-plugin-teal"],
+        "tealTl": "lua_modules/share/lua/5.1/tl.lua",
+        "useTabs": true,
+        "tabWidth": 4
+      }
+    }
+  ]
+}

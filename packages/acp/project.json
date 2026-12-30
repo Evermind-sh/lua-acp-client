@@ -1,0 +1,31 @@
+{
+  "name": "lua-acp-client",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "projectType": "library",
+  "targets": {
+    "build": {
+      "command": "luajit tools/compile.lua packages/acp",
+      "outputs": ["{workspaceRoot}/dist/packages/acp"]
+    },
+    "lint": {
+      "command": "luajit tools/compile.lua --check packages/acp"
+    },
+    "test": {
+      "command": "tools/test.sh packages/acp --coverage",
+      "outputs": ["{workspaceRoot}/dist/coverage/packages/acp"]
+    },
+    "pack": {
+      "command": "luajit tools/pack.lua",
+      "dependsOn": ["build"],
+      "cache": true,
+      "inputs": ["default", "{workspaceRoot}/README.md", "{workspaceRoot}/LICENSE", "{workspaceRoot}/examples/**/*"],
+      "outputs": ["{workspaceRoot}/dist/rock"]
+    },
+    "smoke": {
+      "command": "tools/smoke.sh",
+      "dependsOn": ["pack"],
+      "cache": true,
+      "inputs": ["default", "{workspaceRoot}/examples/**/*"]
+    }
+  }
+}

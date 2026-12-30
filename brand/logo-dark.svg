@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="336" height="80" viewBox="0 0 336 80" fill="none">
+  <title>lua-acp-client</title>
+  <g transform="translate(8 12) scale(3.5)">
+    <path d="M7.94 1.5A6.5 6.5 0 1 0 14.41 9.06A5 5 0 0 1 7.94 1.5Z" fill="#F4EFE1"/>
+    <path d="M3 11.2L1.1 15.2L6 13.6Z" fill="#F4EFE1"/>
+    <circle cx="12.3" cy="4.1" r="1.6" fill="#46E0C9"/>
+  </g>
+  <text x="74" y="53" fill="#F4EFE1" font-family="Inter, Geist, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="40" font-weight="650" letter-spacing="-1.2">lua-acp-client</text>
+</svg>

@@ -1,0 +1,177 @@
+# Releases the lua-acp-client rock. Run it from the Actions tab on main (docs/RELEASING.md).
+#
+# 1. release: tests everything, then Nx Release picks the version (from Conventional Commits unless one is given),
+#    writes it into packages/acp/package.json, writes CHANGELOG.md, commits, tags v<version>, pushes, and creates
+#    the GitHub release with the changelog. Then it packs the rock from the build once (tools/pack.lua), installs that
+#    exact tarball in a scratch tree and runs the example against the fake agent with it (tools/smoke.sh), puts the tarball and the
+#    rockspec on the GitHub release, makes the source rock from them, and attests all three. No LuaRocks credentials.
+# 2. publish: uploads that exact rockspec and source rock to luarocks.org. luarocks.org has no trusted publishing, so
+#    this job holds an API key; it runs only in the "luarocks" environment (main only, a maintainer must approve), and
+#    it installs and runs no project code.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "auto (from commits), patch, minor, major, prepatch, preminor, premajor, prerelease, or an exact version"
+        required: true
+        default: auto
+        type: string
+      first-release:
+        description: "First release: there is no earlier tag to compare with"
+        type: boolean
+        default: false
+      dry-run:
+        description: "Dry run: show what would happen, change and publish nothing"
+        type: boolean
+        default: true
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  # The LuaRocks the publish job builds; keep in step with tools/install-luarocks.sh, which that job may not run.
+  LUAROCKS_VERSION: 3.13.0
+  LUAROCKS_SHA256: 245bf6ec560c042cb8948e3d661189292587c5949104677f1eecddc54dbe7e37
+
+jobs:
+  release:
+    name: Test, version, changelog, GitHub release and rock
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write # push the release commit and tag, create the GitHub release and upload its assets
+      id-token: write # sign the attestation
+      attestations: write # store the attestation
+    outputs:
+      rockspec: ${{ steps.pack.outputs.rockspec }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # Nx Release reads every commit since the last tag
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false # never use caches in release builds
+      - name: Install LuaJIT
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends luajit libluajit-5.1-dev build-essential unzip
+      - name: Install LuaRocks
+        run: tools/install-luarocks.sh
+      - name: Install the Lua tools
+        run: tools/setup.sh
+      - run: pnpm install --frozen-lockfile
+      - name: Type-check and test
+        run: pnpm nx run-many -t lint test
+      - name: Version, changelog, tag and GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SPECIFIER: ${{ inputs.version }}
+          FIRST_RELEASE: ${{ inputs.first-release }}
+          DRY_RUN: ${{ inputs.dry-run }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          args=(--skip-publish)
+          if [ "$SPECIFIER" != auto ]; then args+=("$SPECIFIER"); fi
+          if [ "$FIRST_RELEASE" = true ]; then args+=(--first-release); fi
+          if [ "$DRY_RUN" = true ]; then args+=(--dry-run); fi
+          pnpm nx release "${args[@]}"
+      - name: Pack the rock and smoke-test it
+        id: pack
+        # tools/pack.lua takes the version Nx Release wrote into packages/acp/package.json. A dry run writes none,
+        # so when an exact version was asked for it is passed in, and the dry run packs the rock that would ship.
+        env:
+          SPECIFIER: ${{ inputs.version }}
+          DRY_RUN: ${{ inputs.dry-run }}
+        run: |
+          pnpm nx build lua-acp-client
+          version=()
+          if [ "$DRY_RUN" = true ] && [[ "$SPECIFIER" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            version=("$SPECIFIER")
+          fi
+          luajit tools/pack.lua "${version[@]}"
+          tools/smoke.sh
+          echo "rockspec=$(basename dist/rock/*.rockspec)" >> "$GITHUB_OUTPUT"
+          echo "--- the rockspec"
+          cat dist/rock/*.rockspec
+      - name: Put the tarball and rockspec on the GitHub release
+        if: ${{ !inputs.dry-run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(node -p 'require("./packages/acp/package.json").version')
+          gh release upload "v$version" dist/rock/*.tar.gz dist/rock/*.rockspec
+      - name: Make the source rock from the release
+        if: ${{ !inputs.dry-run }}
+        # luarocks pack downloads the tarball from the GitHub release and checks it against the rockspec's MD5, so the
+        # source rock holds exactly what was uploaded and smoke-tested.
+        working-directory: dist/rock
+        run: luarocks pack ./*.rockspec
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: ${{ !inputs.dry-run }}
+        with:
+          subject-path: |
+            dist/rock/*.tar.gz
+            dist/rock/*.rockspec
+            dist/rock/*.src.rock
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rock
+          path: |
+            dist/rock/*.rockspec
+            dist/rock/*.src.rock
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    name: Upload to luarocks.org
+    needs: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: luarocks
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rock
+      - name: Install LuaJIT and LuaRocks
+        # Built from the pinned tarball here, not with tools/install-luarocks.sh: this job checks out no project code.
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends luajit libluajit-5.1-dev build-essential unzip
+          mkdir -p "$RUNNER_TEMP/luarocks" && cd "$RUNNER_TEMP/luarocks"
+          curl -fsSLo luarocks.tar.gz "https://luarocks.github.io/luarocks/releases/luarocks-$LUAROCKS_VERSION.tar.gz"
+          echo "$LUAROCKS_SHA256  luarocks.tar.gz" | sha256sum -c -
+          tar -xzf luarocks.tar.gz && cd "luarocks-$LUAROCKS_VERSION"
+          ./configure --prefix=/usr/local --with-lua=/usr --lua-version=5.1 > /dev/null
+          make > /dev/null && sudo make install > /dev/null
+          luarocks --version | head -1
+      - name: Check the key and the version
+        env:
+          LUAROCKS_API_KEY: ${{ secrets.LUAROCKS_API_KEY }}
+          ROCKSPEC: ${{ needs.release.outputs.rockspec }}
+        run: |
+          test -n "$LUAROCKS_API_KEY" || { echo "the luarocks environment has no LUAROCKS_API_KEY secret" >&2; exit 1; }
+          luarocks lint "$ROCKSPEC"
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$ROCKSPEC")
+          curl -fsS -o status.json "https://luarocks.org/api/1/$LUAROCKS_API_KEY/status" \
+            || { echo "luarocks.org refused the API key" >&2; exit 1; }
+          rm -f status.json
+          curl -fsS -o check.json "https://luarocks.org/api/1/$LUAROCKS_API_KEY/check_rockspec?package=lua-acp-client&version=$version"
+          if jq -e '.version' check.json > /dev/null; then echo "lua-acp-client $version is already on luarocks.org" >&2; exit 1; fi
+          rm -f check.json
+          echo "lua-acp-client $version can be uploaded"
+      - name: Upload the rockspec and source rock
+        if: ${{ !inputs.dry-run }}
+        env:
+          LUAROCKS_API_KEY: ${{ secrets.LUAROCKS_API_KEY }}
+          ROCKSPEC: ${{ needs.release.outputs.rockspec }}
+        run: luarocks upload --temp-key "$LUAROCKS_API_KEY" "$ROCKSPEC" ./*.src.rock
